@@ -460,7 +460,17 @@ static void ST_modrw_stmt(ST_module_rw_t *rw, ST_stmt_t *s) {
             ST_modrw_expr(rw, s->switch_.cond);
             ST_forrange(0, s->switch_.cases.count) {
                 ST_case_t *c = &s->switch_.cases.items[i];
-                for (u32 k = 0; k < c->values.count; k++) ST_modrw_expr(rw, c->values.items[k]);
+                for (u32 k = 0; k < c->values.count; k++) {
+                    ST_expr_t *cv = c->values.items[k];
+                    // 'case Variant(binding)' is a union pattern: the callee names a variant of
+                    // the switched union and the arguments are fresh bindings. None of them refer
+                    // to module-level symbols, so renaming would turn a variant called 'Object'
+                    // into the mangled type name (e.g. 'Json__Object') and break the match.
+                    if (cv && cv->kind == ST_EX_CALL && cv->call.callee &&
+                        cv->call.callee->kind == ST_EX_IDENT)
+                        continue;
+                    ST_modrw_expr(rw, cv);
+                }
                 ST_modrw_body(rw, &c->body);
             }
             break;

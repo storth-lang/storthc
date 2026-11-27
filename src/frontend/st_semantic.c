@@ -6915,6 +6915,19 @@ static ST_ty_t *ST_type_expr(ST_sema_t *se, ST_expr_t *e) {
         break;
         case ST_EX_TYPEINFO: {
             ST_ty_t *ot;
+            // 'type_info(F)' for a user type name: the parser can't tell a type name
+            // from a variable, so it leaves it as an identifier operand. Re-read it as a
+            // type here once the symbol table can say which it is.
+            if (!e->tyop.te && e->tyop.operand && e->tyop.operand->kind == ST_EX_IDENT) {
+                ST_sym_t *tsym = ST_sym_find(se, e->tyop.operand->name);
+                if (tsym && tsym->kind == ST_SYM_TYPE) {
+                    ST_tyexpr_t *te = ST_tyexpr_new(se->arena, ST_TE_NAME, e->tyop.operand->line,
+                                                    e->tyop.operand->col);
+                    te->name = e->tyop.operand->name;
+                    e->tyop.te = te;
+                    e->tyop.operand = NULL;
+                }
+            }
             if (e->tyop.te) {
                 ot = ST_resolve_tyexpr(se, e->tyop.te);
                 e->tyop.te->resolved = ot;

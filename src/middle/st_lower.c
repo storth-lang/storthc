@@ -3470,6 +3470,11 @@ static void ST_lower_stmt_impl(ST_lower_ctx_t *c, ST_stmt_t *s) {
                 ST_ty_t *st = s->ret.values.items[0]->ty;
                 ST_ir_inst_t *addr = ST_lower_struct_addr(c, s->ret.values.items[0], st);
                 u32 n_eb = ST_abi_part_count(st);
+                // '[..]T' returned from a function declared '-> []T': only the {items, count}
+                // header is returned, so use the slice's part count. Counting the 24-byte
+                // dyn-array parts here makes the callee and caller disagree on the ABI.
+                if (st->kind == ST_TY_DYN_ARRAY && c->ret_ty && c->ret_ty->kind == ST_TY_SLICE)
+                    n_eb = ST_abi_part_count(c->ret_ty);
                 vals = n_eb ? ST_arena_push(c->arena, sizeof(*vals) * n_eb) : NULL;
                 n_vals = n_eb;
                 ST_forrange(0, n_eb) {
