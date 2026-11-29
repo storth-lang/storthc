@@ -225,6 +225,7 @@ struct ST_ir_fn_t {
     b8 is_extern;
     b8 is_pub;
     b8 is_variadic;
+    b8 opt_live;
 };
 
 // @note; ST_ir_fns_t is dynamic array of ST_ir_fn_t.
@@ -323,6 +324,7 @@ typedef struct {
     f64 init_float;
     b8 is_pub;
     b8 is_extern;
+    b8 opt_live;
     ST_ir_global_field_inits_t field_inits;
 } ST_ir_global_var_t;
 

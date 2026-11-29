@@ -32,6 +32,7 @@
 #include "frontend/comptime/st_comptime.h"
 #include "frontend/comptime/st_comptime_compile.h"
 #include "middle/st_lower.h"
+#include "middle/st_opt.h"
 #include "utils/st_cli.h"
 #include "utils/st_arena.h"
 #include "utils/st_helper.h"
@@ -363,6 +364,8 @@ static ST_strings_t st_convert_strings(ST_arena_t *arena, strings_t *in) {
     return out;
 }
 
+static bool g_no_opt = false, g_opt_stats = false;
+
 static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, const char *output,
                      strings_t *ldflags, strings_t *import_dirs, i32 *run_exit_code, b8 no_debug,
                      b8 use_fasm, b8 quiet) {
@@ -505,6 +508,16 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         st_error("lowering '%s' to IR failed", path);
         goto done;
     }
+    if (!g_no_opt) {
+        ST_opt_t opt;
+        ST_opt_default(&opt);
+        if (!ST_opt_run(&mod, &opt)) {
+            st_error("optimizer produced invalid IR for '%s' (rerun with --noopt)", path);
+            goto done;
+        }
+        if (g_opt_stats)
+            ST_opt_print_stats(stderr, &opt);
+    }
     ST_TIME_MARK(&t_middle);
 
     if (stage == ST_STAGE_IR) {
@@ -635,6 +648,10 @@ int main(int argc, char **argv) {
     cli_positional(dump_tokens, "source", "Storth source file", &src_tokens, true);
     cli_positional(dump_ast, "source", "Storth source file", &src_ast, true);
     cli_positional(dump_ir, "source", "Storth source file", &src_ir, true);
+    const char *noopt_desc = "Skip the IR optimizer (dead code, dead store elimination)";
+    const char *optstats_desc = "Print what the IR optimizer removed";
+    cli_create_flag_bool(dump_ir, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(dump_ir, "optstats", optstats_desc, &g_opt_stats);
 
     command_t *build =
         cli_command(root, "build", "Build source into assembly, an object file, or an executable");
@@ -662,6 +679,8 @@ int main(int argc, char **argv) {
     cli_alias(build_asm, "output", 'o');
     cli_create_flag_bool(build_asm, "nodebug", nodebug_desc, &no_debug);
     cli_create_flag_bool(build_asm, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(build_asm, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(build_asm, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build_asm, "import_dir", import_dir_desc, &import_dirs);
 #ifndef _WIN32
     cli_create_flag_bool(build_asm, "fasm", fasm_desc, &use_fasm);
@@ -673,6 +692,8 @@ int main(int argc, char **argv) {
     cli_alias(build_obj, "output", 'o');
     cli_create_flag_bool(build_obj, "nodebug", nodebug_desc, &no_debug);
     cli_create_flag_bool(build_obj, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(build_obj, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(build_obj, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build_obj, "import_dir", import_dir_desc, &import_dirs);
 #ifndef _WIN32
     cli_create_flag_bool(build_obj, "fasm", fasm_desc, &use_fasm);
@@ -685,6 +706,8 @@ int main(int argc, char **argv) {
     cli_alias(build_exe, "output", 'o');
     cli_create_flag_bool(build_exe, "nodebug", nodebug_desc, &no_debug);
     cli_create_flag_bool(build_exe, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(build_exe, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(build_exe, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build_exe, "import_dir", import_dir_desc, &import_dirs);
 #ifndef _WIN32
     cli_create_flag_bool(build_exe, "fasm", fasm_desc, &use_fasm);
@@ -700,6 +723,8 @@ int main(int argc, char **argv) {
     cli_alias(run, "output", 'o');
     cli_create_flag_bool(run, "nodebug", nodebug_desc, &no_debug);
     cli_create_flag_bool(run, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(run, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(run, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(run, "import_dir", import_dir_desc, &import_dirs);
 #ifndef _WIN32
     cli_create_flag_bool(run, "fasm", fasm_desc, &use_fasm);

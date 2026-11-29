@@ -4,11 +4,13 @@ Blame the skill on the developer not the tool. As tool are just temporary soluti
 The dev should always know what they are doing regardless of the tool.
 
 A programming language aimed for ease of use for people desiring simplicity. C is already the best language and this is not acting like a replacment pipe yourselves down.
-It is merely my own hobby language to make an OS. And no rust is BS of a language so I could care less about it.
 
-This is meant for the enjoyment of the humanity and not putting politics into a language.
+Please refer to the license and contribution:
 
-## Build
+ - [License](./LICENSE)
+ - [Contribution](./CONTRIBUTION.md)
+
+## Building
 
 ### Linux
 
@@ -19,7 +21,7 @@ customize what you want like installation prefix you can do that from there sinc
 make -j$(nproc)
 ```
 
-### Window
+### Windows
 
 Do note that you have to be in developer mode to access the cl compiler. Then run build.
 Also since we do not have stand alone linker you are always required to be in dev shell for windows so that it links the programs successfully.
@@ -28,22 +30,35 @@ Also since we do not have stand alone linker you are always required to be in de
 ./build.bat
 ```
 
+## Papers and Ideas:
 
-Papers and Ideas:
+- The idea of the language is heavily inspired by rust and jai but also by an idea of embeeding jit comptime for context awarness in a compiler.
 
-The implementation of the standard library is done via inline assembly of linux syscalls.
-Right now for majority of the implementation of it I barely care less about platform as getting the language to utmost
-usability is much more important.
-
-The linux syscall reference I used comes from (@qy9)[https://codeberg.org/memfd/libsmh]
-Do not we do not have any libc in the standard library making the language very portable as all linux OS do have.
-Linux syscall.
+- Over time it evolved more into how to do amazing genefic
+programming.
 
 - stdlib design: https://codeberg.org/memfd/libsmh
 - Hash Table: https://arxiv.org/pdf/2501.02305
 - SSA IR paper: https://c9x.me/compile/bib/braun13cc.pdf
 
+## Status
 
-## WARNING
+- [x] No llvm backend
+- [-] Custom standard library
+- [x] Row polymorphism
+- [ ] Jit compile time
+- [ ] Self hosted
+- [ ] Independent IR
+- [ ] IR Optimization
+- [ ] Musl integration
+- [ ] Custom C transpiler
+- [ ] Custom assembler
+- [ ] Incremental build system for windows
 
-Please Do not build with any asan as the comptime hijacks the process and changes asm instruction it is pretty much fragile to asan.
+
+## Libc integration
+
+Libc is even though has pronlems it is still a universal way to do things and trying to replace C is not my objective my main objective is having something usable on top of libc and most languages do not try to do that but rather replace libc.
+
+There is no selling point of why you should use my language over zig or rust. Because you use something to solve a problem and all language do solve problems. But mostly ideas about how we could have done generic programming and multi-stage compilation might sound good to you if so be my guest and use it.
+

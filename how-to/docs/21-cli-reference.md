@@ -16,11 +16,25 @@
 
 `-o <path>` / `--output <path>`, sets the output path for `build asm`/`build obj`/`build exe`/`run`. Defaults: `test.asm`, `test.o`, `test`, `test` respectively.
 
+`--noopt` skips the IR optimizer (see below) for `build asm`/`build obj`/`build exe`/`run`/`dump ir`. `--optstats` prints what it removed.
+
 A lone `-` followed by more arguments passes everything after it straight to `ld`, for `build exe` and `run`:
 
 ```
 storthc run main.st - -lm
 ```
+
+## The IR optimizer
+
+Between lowering and the backend the IR goes through `src/middle/st_opt.c`. It is on by default and changes nothing about what a program does, only how much of it is emitted:
+
+- **Unused code**: only what `main` can reach is emitted. A function, global, string or type record that nothing calls, takes the address of or names in an `#asm` block is dropped, which removes most of an imported module a program doesn't use (the whole `Libc` binding, the parts of `Logger`/`String` that are never called). `pub` functions and globals of the file you compile are kept, since an object file may be linked against other code.
+- **Dead code in a function**: branches on constants fold, unreachable blocks go, and instructions nobody uses are deleted.
+- **Dead stores**: stores to a local that is never read, stores whose value is overwritten before any read (including across blocks, field by field for structs), and stores overwritten later in the same block.
+- **Alias analysis**: decides which of these are safe. A local whose address is never stored, passed, returned or put in an `#asm` block can't be touched by a call or a store through a pointer. Two different locals or globals never overlap, and fields of one struct are told apart by offset.
+- **Redundant loads**: a load of a local or global that repeats an earlier load or store of it is dropped (8 byte values for store to load, since narrower integers and `f32` are normalized when they pass through memory).
+
+Loads and stores through raw pointers are never removed or merged: there is no `volatile`, so `*port = 1; *port = 2;` stays as written. Debuggers see fewer variables in optimized builds, use `--noopt` to debug. `STORTHC_OPT_VERIFY=1` runs an IR verifier after the optimizer.
 
 ## Help
 

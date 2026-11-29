@@ -25,6 +25,7 @@ void ST_arena_free(ST_arena_t *arena);
 void *ST_arena_push(ST_arena_t *arena, u64 size);
 void *ST_arena_push_zeroed(ST_arena_t *arena, u64 size);
 void ST_arena_pop(ST_arena_t *arena, u64 pos);
+void ST_arena_reset(ST_arena_t *arena);
 
 #define ST_da_append_arena(a, arr, item)                                                           \
     do {                                                                                           \
