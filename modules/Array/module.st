@@ -10,10 +10,42 @@ pub fn array_reserve(arr: *[..]$T, size: i32 = 256) -> void {
     arr.items = allocator.reallocate(arr.items, bytes).unwrap();
 }
 
-pub fn array_add(arr: *[..]$T, item: $T) -> void {
+pub fn array_push(arr: *[..]any, item: any) -> void {
+    if arr.count >= arr.capacity then array_reserve(arr);
+    a := item;
+    size := cast(u32) a.info.size;
+    if a.data != null && size > 0 {
+        mem := allocator.allocate(size).unwrap();
+        allocator.copy(mem, a.data, size);
+        a.data = mem;
+    }
+    arr.items[arr.count] = a;
+    arr.count += 1;
+}
+
+pub fn array_push(arr: *[..]$T, item: $T) -> void {
     if arr.count >= arr.capacity then array_reserve(arr);
     arr.items[arr.count] = item;
     arr.count += 1;
+}
+
+pub fn array_reset(arr: *[..]any) {
+    i : i64 = 0;
+    while i < arr.count {
+        allocator.deallocate(arr.items[i].data);
+        i += 1;
+    }
+    allocator.deallocate(arr.items);
+    arr.items = null;
+    arr.count = 0;
+    arr.capacity = 0;
+}
+
+pub fn array_add(arr: *[..]$T) -> void { }
+
+pub fn array_add(arr: *[..]$T, first: $T, rest: $U...) -> void {
+    array_push(arr, first);
+    array_add(arr, ...rest);
 }
 
 pub fn array_reset(arr: *[..]$T) {

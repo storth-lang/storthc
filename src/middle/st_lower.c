@@ -405,6 +405,8 @@ static ST_ty_t *ST_lower_tyexpr(ST_lower_ctx_t *c, ST_tyexpr_t *te) {
                 return c->sema->type_info_ty;
             if (ST_string_eq_cstr(te->name, "Member_Info"))
                 return c->sema->member_info_ty;
+            if (ST_string_eq_cstr(te->name, "Type"))
+                return ST_ty_ptr(&c->sema->tys, c->sema->type_info_ty);
             ST_diag_error(&c->diag, te->line, te->col,
                           "internal: unknown type name '" ST_sv_fmt "'", ST_sv_args(te->name));
             return ST_ty_prim(&c->sema->tys, ST_ti32);
@@ -2252,6 +2254,44 @@ static b8 ST_lower_tinfo_layout_ok(ST_lower_ctx_t *c, u32 line, u32 col) {
     return 0;
 }
 
+// True when 'v' names storage that outlives the expression (an element, a field, a
+// dereference, a memory-backed local or a global), so an 'any' can point straight at it.
+// Anything else (literals, call results, SSA-only locals, arithmetic) has no stable address.
+static b8 ST_lower_box_has_stable_addr(ST_lower_ctx_t *c, ST_expr_t *v) {
+    switch (v->kind) {
+        case ST_EX_IDENT: {
+            ST_lower_bind_t *bind = ST_lower_scope_find(c, v->name);
+            if (bind)
+                return bind->kind == ST_BIND_ADDR;
+            return ST_ir_module_find_global(c->module, v->name) != NULL;
+        }
+        case ST_EX_UNARY:
+            return ST_string_eq_cstr(v->unary.op, "*");
+        case ST_EX_FIELD: {
+            ST_ty_t *bt = v->field.base->ty;
+            if (!bt)
+                return 0;
+            if (bt->kind == ST_TY_PTR)
+                return 1;
+            return ST_lower_box_has_stable_addr(c, v->field.base);
+        }
+        case ST_EX_INDEX: {
+            if (ST_expr_is_slice_range(v->index.index))
+                return 0;
+            ST_ty_t *bt = v->index.base->ty;
+            if (!bt)
+                return 0;
+            if (bt->kind == ST_TY_PTR || bt->kind == ST_TY_SLICE)
+                return 1; // elements live in the pointed-to buffer
+            if (bt->kind == ST_TY_ARRAY)
+                return ST_lower_box_has_stable_addr(c, v->index.base);
+            return 0;
+        }
+        default:
+            return 0;
+    }
+}
+
 static ST_ir_inst_t *ST_lower_box_any(ST_lower_ctx_t *c, ST_expr_t *e) {
     ST_expr_t *v = e->cast.operand;
     ST_ty_t *vt = v->ty;
@@ -2272,8 +2312,17 @@ static ST_ir_inst_t *ST_lower_box_any(ST_lower_ctx_t *c, ST_expr_t *e) {
     if (!ST_lower_tinfo_layout_ok(c, e->line, e->col))
         return ST_ir_const_int(c->cur, e->ty, 0);
 
-    ST_ir_inst_t *vslot = ST_ir_alloca(c->fn, &c->sema->tys, vt, (ST_string_t){0}, e->line, e->col);
-    ST_lower_value_into(c, vslot, 0, vt, v);
+    // An lvalue is referenced in place. Copying it into a fresh alloca is wrong: allocas are
+    // hoisted to the entry block, so every evaluation of this cast in a loop shares one slot
+    // and every 'any' that escaped the iteration (e.g. via array_add) aliases the last value.
+    // Only true rvalues (literals, call results, ...) still get a temporary.
+    ST_ir_inst_t *vslot = NULL;
+    if (v->ty == vt && ST_lower_box_has_stable_addr(c, v))
+        vslot = ST_lower_lvalue_addr(c, v);
+    if (!vslot) {
+        vslot = ST_ir_alloca(c->fn, &c->sema->tys, vt, (ST_string_t){0}, e->line, e->col);
+        ST_lower_value_into(c, vslot, 0, vt, v);
+    }
 
     ST_ir_inst_t *aslot = ST_ir_alloca(c->fn, &c->sema->tys, anyty, (ST_string_t){0}, e->line, e->col);
     u32 tidx = (u32)ST_lower_tinfo_idx(c, vt);
@@ -2568,6 +2617,8 @@ static ST_ir_inst_t *ST_lower_expr_impl(ST_lower_ctx_t *c, ST_expr_t *e) {
             // the value is a copy of the same static record 'any' points at
             ST_ty_t *tity = c->sema->type_info_ty;
             ST_ty_t *tinfo_ptr = ST_ty_ptr(&c->sema->tys, tity);
+            if (e->tyop.as_value)
+                return ST_ir_const_tinfo(c->cur, tinfo_ptr, (u32)ST_lower_tinfo_idx(c, ot));
             ST_ir_inst_t *slot =
                 ST_ir_alloca(c->fn, &c->sema->tys, tity, (ST_string_t){0}, e->line, e->col);
             ST_ir_inst_t *rec =

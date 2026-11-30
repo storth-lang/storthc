@@ -187,6 +187,7 @@ struct ST_expr_t {
             ST_tyexpr_t *te;
             ST_expr_t *operand;
             b8 is_align;
+            b8 as_value;
         } tyop;
         struct {
             ST_exprs_t args; // '#comp_error(a, b, c)'

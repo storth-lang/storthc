@@ -1,3 +1,15 @@
+2026:11:30
+- `array_add(&xs, a, b, c)` is variadic: it appends every item in order, `array_add(&xs)` is a no-op, and
+  `array_add(&xs, ...ys)` spreads a compile time sized array. Implemented in modules/Array as a `$U...` pack, so
+  each item is still checked against the array's element type. Each item is stored by `array_push`.
+- `[..]any` owns its values: `array_push` for `any` (a plain function, which wins over the generic template)
+  copies the pointee into allocator memory, and `array_reset` for `any` frees the copies. An `any` only points at
+  its value, so without the copy `array_add(&xs, cast(any)i)` in a loop stored a pointer to the loop variable.
+- `cast(any)` of an lvalue (`foo[i]`, `a.b`, `*p`, a memory backed local or a global) now points the `any` at the
+  value itself instead of at a copy in a hoisted stack slot. The old behaviour made every `any` created in a loop
+  share one slot, so `array_add(&xs, cast(any)foo[i])` stored the last element N times. Rvalues (literals, call
+  results, arithmetic) still go through a temporary.
+
 2026:11:25
 - `Type_Info` grew from 32 to 64 bytes: `is_signed`, `is_flag`, `elem` (pointee / array / slice element),
   `count` (array length) and `members: []Member_Info`. `Member_Info` is `{ name: string, info: *Type_Info,

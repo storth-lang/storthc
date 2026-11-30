@@ -2,7 +2,7 @@ struct Linux { }
 pub trait Directory($T) {
     self = *$T;
     fn read(self: *Self, path : string) -> ([]string, bool);
-}
+    fn get_current(self: *Self) -> Option(string);
 
 pub dir := Directory(Linux) {
     fn read(self: *Self, path : string) -> ([]string, bool) {
@@ -21,6 +21,13 @@ pub dir := Directory(Linux) {
         }
 
         return directory, true;
+    }
+
+    fn get_current(self: *Self) -> Option(string) {
+        buf: [256]char;
+        directory := getcwd(buf.ptr, buf.len);
+        if directory == null then return .None;
+        return .Some(to_string(directory));
     }
 };
 

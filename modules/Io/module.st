@@ -1,4 +1,5 @@
 #import "Libc";
+#import "Error";
 #import "Logger";
 #import "String";
 #import "Array";

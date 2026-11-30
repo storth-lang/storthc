@@ -1225,6 +1225,8 @@ static ST_ty_t *ST_resolve_tyexpr_raw(ST_sema_t *se, ST_tyexpr_t *te) {
             if (prim)
                 return prim;
             ST_sym_t *sym = ST_sym_find_in(&se->types, te->name);
+            if (!sym && !te->module_alias.len && ST_string_eq_cstr(te->name, "Type") && se->type_info_ty)
+                return ST_ty_ptr(&se->tys, se->type_info_ty);
             if (!sym) {
                 ST_diag_error(&se->diag, te->line, te->col, "unknown type '" ST_sv_fmt "'",
                               ST_sv_args(te->name));
@@ -3837,7 +3839,46 @@ static void ST_closure_escape_error(ST_sema_t *se, u32 line, u32 col, ST_ty_t *t
                  "outlives the function");
 }
 
+static ST_ty_t *ST_type_expr(ST_sema_t *se, ST_expr_t *e);
+
+static ST_ty_t *ST_ident_as_type_value(ST_sema_t *se, ST_expr_t *e) {
+    ST_tyexpr_t *te = ST_tyexpr_new(se->arena, ST_TE_NAME, e->line, e->col);
+    te->name = e->name;
+    te->is_generic_param = e->is_generic_param;
+    e->kind = ST_EX_TYPEINFO;
+    e->tyop.te = te;
+    e->tyop.operand = NULL;
+    e->tyop.is_align = 0;
+    e->tyop.as_value = 1;
+    return ST_type_expr(se, e);
+}
+
+static b8 ST_ident_is_bound_generic(ST_sema_t *se, ST_expr_t *e) {
+    if (!se->generic_bindings)
+        return 0;
+    ST_ht_generic_t k = {.tag = e->name.data, .size = e->name.len};
+    return ST_ht_get(se->generic_bindings, k).tag != NULL;
+}
+
+static b8 ST_ident_names_type(ST_sema_t *se, ST_expr_t *e) {
+    if (ST_prim_by_name(se, e->name))
+        return 1;
+    ST_sym_t *tsym = ST_sym_find_in(&se->types, e->name);
+    if (tsym && tsym->kind == ST_SYM_TYPE && tsym->decl && tsym->decl->kind != ST_DE_TRAIT)
+        return 1;
+    return ST_string_eq_cstr(e->name, "Type") && se->type_info_ty;
+}
+
+static b8 ST_ident_denotes_type(ST_sema_t *se, ST_expr_t *e) {
+    ST_sym_t *sym = ST_sym_find_expr(se, e);
+    if (sym)
+        return sym->kind == ST_SYM_TYPE && sym->decl && sym->decl->kind != ST_DE_TRAIT;
+    return ST_ident_names_type(se, e) || ST_ident_is_bound_generic(se, e);
+}
+
 static ST_ty_t *ST_type_ident(ST_sema_t *se, ST_expr_t *e) {
+    if (e->is_generic_param && se->generic_bindings)
+        return ST_ident_as_type_value(se, e);
     if (e->is_generic_param) {
         ST_diag_error(&se->diag, e->line, e->col,
                       "'$" ST_sv_fmt "' is a type; it can only be passed to a 'Type_Info' parameter",
@@ -3845,6 +3886,12 @@ static ST_ty_t *ST_type_ident(ST_sema_t *se, ST_expr_t *e) {
         return NULL;
     }
     ST_sym_t *sym = ST_sym_find_expr(se, e);
+    if (!sym && ST_ident_is_bound_generic(se, e)) {
+        e->is_generic_param = 1;
+        return ST_ident_as_type_value(se, e);
+    }
+    if (!sym && ST_ident_names_type(se, e))
+        return ST_ident_as_type_value(se, e);
     if (!sym) {
         ST_sym_t *tsym = ST_sym_find_in(&se->templates, e->name);
         if (tsym && tsym->decl && tsym->decl->kind == ST_DE_FN && tsym->decl->fn.is_lambda &&
@@ -3881,6 +3928,8 @@ static ST_ty_t *ST_type_ident(ST_sema_t *se, ST_expr_t *e) {
         case ST_SYM_CONST:
         return ST_ty_of_const(se, sym);
         case ST_SYM_TYPE:
+        if (sym->decl && sym->decl->kind != ST_DE_TRAIT)
+            return ST_ident_as_type_value(se, e);
         ST_diag_error(&se->diag, e->line, e->col,
                       "'" ST_sv_fmt "' is a type, it cannot be used as a value",
                       ST_sv_args(e->name));
@@ -4183,6 +4232,18 @@ static void ST_arg_extern_decay(ST_sema_t *se, ST_sym_t *sym, ST_ty_t *pt, ST_ar
     cs->tyop.operand = arg->value;
     cs->ty = ST_ty_ptr(&se->tys, se->tys.prim[ST_tchar]);
     arg->value = cs;
+}
+
+static b8 ST_ty_is_type_value(ST_sema_t *se, ST_ty_t *t) {
+    return t && se->type_info_ty && t->kind == ST_TY_PTR && t->inner == se->type_info_ty;
+}
+
+static b8 ST_tyexpr_is_type_value(ST_sema_t *se, ST_tyexpr_t *te) {
+    if (!te || te->kind != ST_TE_NAME || te->is_generic_param || te->module_alias.len)
+        return 0;
+    if (!ST_string_eq_cstr(te->name, "Type"))
+        return 0;
+    return ST_sym_find_in(&se->types, te->name) == NULL;
 }
 
 static void ST_stringify_type_arg(ST_sema_t *se, ST_expr_t *av, ST_ty_t *ty) {
@@ -5212,7 +5273,12 @@ static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
             continue;
         if (av->kind == ST_EX_IDENT) {
             ST_sym_t *tsym = ST_sym_find(se, av->name);
-            if (tsym && tsym->kind == ST_SYM_TYPE) {
+            b8 wants_type = 0;
+            if (fn_tmpl && i < fn_tmpl->fn.sig.params.count)
+                wants_type = ST_tyexpr_is_type_value(se, fn_tmpl->fn.sig.params.items[i].te);
+            else if (fnty && fnty->kind == ST_TY_FN && i < fnty->params.count)
+                wants_type = ST_ty_is_type_value(se, fnty->params.items[i]);
+            if (tsym && tsym->kind == ST_SYM_TYPE && !wants_type) {
                 ST_stringify_type_arg(se, av, ST_ty_for_decls(&se->tys, tsym->decl));
                 continue;
             }
@@ -6913,8 +6979,20 @@ static ST_ty_t *ST_type_expr(ST_sema_t *se, ST_expr_t *e) {
         ST_type_expr(se, e->tyop.operand);
         t = se->tys.typeid_ty;
         break;
-        case ST_EX_TYPEINFO: {
+        
+        case ST_EX_TYPEINFO: { 
             ST_ty_t *ot;
+                        if (!e->tyop.te && e->tyop.operand && e->tyop.operand->kind == ST_EX_IDENT &&
+                ST_ident_denotes_type(se, e->tyop.operand)) {
+                ST_tyexpr_t *te = ST_tyexpr_new(se->arena, ST_TE_NAME, e->tyop.operand->line,
+                                                e->tyop.operand->col);
+                te->name = e->tyop.operand->name;
+                te->is_generic_param = e->tyop.operand->is_generic_param;
+                if (!te->is_generic_param && ST_ident_is_bound_generic(se, e->tyop.operand))
+                    te->is_generic_param = 1;
+                e->tyop.te = te;
+                e->tyop.operand = NULL;
+            }
             // 'type_info(F)' for a user type name: the parser can't tell a type name
             // from a variable, so it leaves it as an identifier operand. Re-read it as a
             // type here once the symbol table can say which it is.

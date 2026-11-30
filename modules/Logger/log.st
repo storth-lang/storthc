@@ -386,7 +386,11 @@ fn out_val(o: *Out, info: *Type_Info, d: *void, nested: bool) {
     } else if kind == 6 {
         if size == 4 { out_f64(o, cast(f64) ld_f32(d)); } else { out_f64(o, ld_f64(d)); }
     } else if kind == 9 {
-        if info.elem != null && info.elem.kind == 2 && info.elem.size == 1 {
+        if info.elem != null && info.elem.kind == 13 && info.elem.name == "Type_Info" {
+            tp := cast(*Type_Info) ld_ptr(d);
+            out_str(o, "type ");
+            if tp == null { out_str(o, "<none>"); } else { out_str(o, tp.name); }
+        } else if info.elem != null && info.elem.kind == 2 && info.elem.size == 1 {
             if nested { out_char(o, '"'); }
             out_cstr(o, ld_cstr(d));
             if nested { out_char(o, '"'); }
@@ -525,7 +529,7 @@ fn panic(type: logKind, loc: Source_Code_Location, fmt: string, args: $T...) -> 
     exit(1);
 }
 
-pub fn todo(msg: string, loc := #caller_location, args: $T...) -> void {
+pub fn todo(msg: string, loc := #caller_location, args: $T...) -> noreturn {
     panic(logKind.Todo, loc, msg, ...args);
 }
 
