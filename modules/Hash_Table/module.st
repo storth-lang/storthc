@@ -10,15 +10,8 @@ pub struct Table {
     hash_fn: fn(key: $K) -> u32;
 
     collision: u32;
+    len: i64;
     allocator: Allocator;
-}
-
-fn djb2(key: $K) -> u32 {
-    hash: u32 = 5381;
-    for it: key {
-        hash = hash*33 + cast(u32)it;
-    }
-    return hash;
 }
 
 fn cmp(a: $K, b: $K) -> bool {
@@ -36,6 +29,7 @@ pub impl Table {
         self.entries.count = 0;
         self.entries.capacity = 0;
         self.collision = 0;
+        self.len = 0;
     }
 
     fn ensure_init(self: *Self, loc : Source_Code_Location) {
@@ -53,7 +47,7 @@ pub impl Table {
     }
 
     fn hash_of(self: *Self, key: $K) -> u32 {
-        if cast(*void) self.hash_fn == null then return djb2(key);
+        if cast(*void) self.hash_fn == null then return hash(key);
         return self.hash_fn(key);
     }
 
@@ -77,6 +71,12 @@ pub impl Table {
         bytes := cast(u32) (new_cap * sizeof(Entry));
         fresh := cast(*Entry) self.allocator.allocate(bytes).unwrap();
 
+        z : u64 = 0;
+        while z < new_cap {
+            fresh[z].hash = 0;
+            z += 1;
+        }
+
         mask := new_cap - 1;
         i : u64 = 0;
         while i < old_cap {
@@ -94,6 +94,7 @@ pub impl Table {
         if old != null then self.allocator.deallocate(old);
         self.entries.items = fresh;
         self.entries.capacity = cast(i64) new_cap;
+        self.entries.count = self.len; 
     }
 
     fn set(self: *Self, key: $K, value: $V, loc := #caller_location) {
@@ -116,6 +117,7 @@ pub impl Table {
                 slot.value = value;
                 slot.hash = h;
                 self.entries.count += 1;
+                self.len += 1;
                 return;
             }
             if slot.hash == h and self.keys_equal(slot.key, key) {
@@ -142,8 +144,128 @@ pub impl Table {
         }
         return .None;
     }
+
+    fn find(self: *Self, key: $K) -> *Entry {
+        cap := cast(u64) self.entries.capacity;
+        if cap == 0 then return null;
+
+        h := self.slot_hash(key);
+        mask := cap - 1;
+        i := cast(u64) h & mask;
+        while true {
+            slot := &self.entries.items[i];
+            if slot.hash == 0 then return null;
+            if slot.hash == h and self.keys_equal(slot.key, key) then return slot;
+            i = (i + 1) & mask;
+        }
+        return null;
+    }
+
+    fn contains(self: *Self, key: $K) -> bool {
+        return self.find(key) != null;
+    }
+
+    fn remove(self: *Self, key: $K) -> bool {
+        slot := self.find(key);
+        if slot == null then return false;
+        slot.hash = 1; 
+        self.len -= 1;
+        return true;
+    }
+
+    fn clear(self: *Self) {
+        i : i64 = 0;
+        while i < self.entries.capacity {
+            self.entries.items[i].hash = 0;
+            i += 1;
+        }
+        self.entries.count = 0;
+        self.len = 0;
+    }
+
+    fn entry(self: *Self, key: $K, fallback: $V, loc := #caller_location) -> *$V {
+        e := self.find(key);
+        if e == null {
+            self.set(key, fallback, loc = loc);
+            e = self.find(key);
+        }
+        return &e.value;
+    }
+
+    fn to_array(self: *Self) -> [..]Entry($K, $V) {
+        out : [..]Entry($K, $V);
+        i : i64 = 0;
+        while i < self.entries.capacity {
+            e := &self.entries.items[i];
+            if e.hash >= 2 then array_push(&out, *e);
+            i += 1;
+        }
+        return out;
+    }
+
+    fn add(self: *Self, key: $K, by: $V = 1, loc := #caller_location) {
+        e := self.find(key);
+        if e != null {
+            e.value += by;
+            return;
+        }
+        self.set(key, by, loc = loc);
+    }
+
+    fn most_common(self: *Self, n: i32) -> [..]$K {
+        return self.ranked(n, true);
+    }
+
+    fn least_common(self: *Self, n: i32) -> [..]$K {
+        return self.ranked(n, false);
+    }
+
+    fn ranked(self: *Self, n: i32, most: bool) -> [..]$K {
+        keys : [..]$K;
+        vals : [..]$V;
+        i : i64 = 0;
+        while i < self.entries.capacity {
+            e := &self.entries.items[i];
+            if e.hash >= 2 {
+                pos := cast(i32) keys.count;
+                while pos > 0 {
+                    pv := vals.items[pos - 1];
+                    pk := keys.items[pos - 1];
+                    better := e.key < pk;
+                    if e.value != pv {
+                        better = e.value < pv;
+                        if most then better = e.value > pv;
+                    }
+                    if !better then break;
+                    pos -= 1;
+                }
+                if pos < n {
+                    array_insert(&keys, pos, e.key);
+                    array_insert(&vals, pos, e.value);
+                    if keys.count > cast(i64) n {
+                        keys.count -= 1;
+                        vals.count -= 1;
+                    }
+                }
+            }
+            i += 1;
+        }
+        array_reset(&vals);
+        return keys;
+    }
+
+    fn for_each(self: *Self, f: fn(key: $K, value: $V)) {
+        i : i64 = 0;
+        while i < self.entries.capacity {
+            e := &self.entries.items[i];
+            if e.hash >= 2 then f(e.key, e.value);
+            i += 1;
+        }
+    }
 }
 
 #import "Allocator";
 #import "Error";
+#import "Hash";
+#import "Array";
 #import "Logger";

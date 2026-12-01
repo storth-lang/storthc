@@ -160,3 +160,13 @@ pub fs := File(Libc) {
         return fwrite(content.ptr, 1, n, handle) == n;
     }
 };
+
+// Reads the file named by args[1]; prints a usage line when it is missing.
+pub fn read_input(args: []string) -> (string, bool) {
+    if args.len < 2 {
+        eprintln("usage: {} <input>", args[0]);
+        return "", false;
+    }
+    content, ok := fs.read(args[1]);
+    return content.to_string(), ok;
+}

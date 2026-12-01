@@ -106,4 +106,25 @@ pub fn array_insert(arr: *[..]$T, index: i32, value: $T) {
     arr.count += 1;
 }
 
+pub fn product(arr: [..]$T) -> $T {
+    r : $T = 1;
+    i : i64 = 0;
+    while i < arr.count {
+        r = r * arr.items[i];
+        i += 1;
+    }
+    return r;
+}
+
+pub fn sum(arr: [..]$T) -> $T {
+    r : $T = 0;
+    i : i64 = 0;
+    while i < arr.count {
+        r = r + arr.items[i];
+        i += 1;
+    }
+    return r;
+}
+
 #import "Allocator";
+
