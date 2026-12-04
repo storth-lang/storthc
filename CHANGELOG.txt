@@ -1,3 +1,7 @@
+2026:12:03
+- Operator overloading with `fn operator op()` is now a feature. It is C++ style operator overloading where an operator can be defined with in a struct or outside.
+- Add a bunch of modules to make things easy.
+
 2026:11:30
 - `array_add(&xs, a, b, c)` is variadic: it appends every item in order, `array_add(&xs)` is a no-op, and
   `array_add(&xs, ...ys)` spreads a compile time sized array. Implemented in modules/Array as a `$U...` pack, so

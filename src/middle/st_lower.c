@@ -898,6 +898,54 @@ static void ST_lower_struct_copy(ST_lower_ctx_t *c, ST_ir_inst_t *dst, i32 doff,
     }
 }
 
+
+// Structural equality of two aggregates stored at (la + lo) and (ra + ro).
+// Returns a boolean-typed inst that is 1 when every field compares equal.
+static ST_ir_inst_t *ST_lower_agg_eq(ST_lower_ctx_t *c, ST_ir_inst_t *la, i32 lo, ST_ir_inst_t *ra,
+                                     i32 ro, ST_ty_t *ty, ST_ty_t *boolty, u32 line, u32 col) {
+    ST_ir_inst_t *acc = ST_ir_const_int(c->cur, boolty, 1);
+    if (ty->kind == ST_TY_STRUCT) {
+        ST_forrange(0, ty->fields.count) {
+            ST_ty_field_t *f = &ty->fields.items[i];
+            ST_ir_inst_t *e = ST_lower_agg_eq(c, la, lo + (i32)f->offset, ra, ro + (i32)f->offset,
+                                              f->ty, boolty, line, col);
+            acc = ST_ir_binop(c->cur, ST_IR_AND, boolty, acc, e, line, col);
+        }
+        return acc;
+    }
+    if (ty->kind == ST_TY_ARRAY) {
+        u32 esz = ty->inner->size;
+        ST_forrange(0, ty->count) {
+            ST_ir_inst_t *e = ST_lower_agg_eq(c, la, lo + (i32)(i * esz), ra, ro + (i32)(i * esz),
+                                              ty->inner, boolty, line, col);
+            acc = ST_ir_binop(c->cur, ST_IR_AND, boolty, acc, e, line, col);
+        }
+        return acc;
+    }
+    if (ty->kind == ST_TY_STRING) {
+        ST_ir_inst_t *args[2];
+        args[0] = ST_lower_field_ptr(c, la, lo, ty, line, col);
+        args[1] = ST_lower_field_ptr(c, ra, ro, ty, line, col);
+        return ST_ir_call(c->cur, boolty, ST_cstr_to_str("st_string_eq"), NULL, args, 2, line, col);
+    }
+    if (ST_lower_ty_is_scalar(ty)) {
+        ST_ir_inst_t *lv = ST_ir_load(c->cur, ty, ST_lower_field_ptr(c, la, lo, ty, line, col), line, col);
+        ST_ir_inst_t *rv = ST_ir_load(c->cur, ty, ST_lower_field_ptr(c, ra, ro, ty, line, col), line, col);
+        return ST_ir_binop(c->cur, ST_ty_is_float(ty) ? ST_IR_FCMP_EQ : ST_IR_ICMP_EQ, boolty, lv, rv,
+                           line, col);
+    }
+    ST_diag_error(&c->diag, line, col,
+                  "internal: '==' on this field type (slice, dynamic array or %s) isn't lowered yet",
+                  ST_keyword_names[ST_kunion]);
+    return acc;
+}
+
+static ST_ir_inst_t *ST_lower_agg_operand_addr(ST_lower_ctx_t *c, ST_expr_t *e) {
+    if (e->kind == ST_EX_STRUCT_LIT && e->ty && e->ty->kind == ST_TY_STRUCT)
+        return ST_lower_struct_addr(c, e, e->ty);
+    return ST_lower_lvalue_addr(c, e);
+}
+
 static void ST_lower_bracket_lit_into(ST_lower_ctx_t *c, ST_ir_inst_t *slot, ST_ty_t *slice_ty,
                                       ST_expr_t *lit) {
     u32 count = lit->struct_lit.inits.count;
@@ -1366,7 +1414,7 @@ static ST_ir_inst_t *ST_lower_lvalue_addr_impl(ST_lower_ctx_t *c, ST_expr_t *e) 
         case ST_EX_CALL:
             if (e->ty && (e->ty->kind == ST_TY_STRUCT || e->ty->kind == ST_TY_TAG_UNION ||
                          e->ty->kind == ST_TY_STRING || e->ty->kind == ST_TY_DYN_ARRAY ||
-                         e->ty->kind == ST_TY_SLICE))
+                         e->ty->kind == ST_TY_SLICE || e->ty->kind == ST_TY_ARRAY))
                 return ST_lower_call(c, e);
             break;
 
@@ -2473,6 +2521,20 @@ static ST_ir_inst_t *ST_lower_expr_impl(ST_lower_ctx_t *c, ST_expr_t *e) {
 
                 ST_ir_inst_t *eq = ST_ir_call(c->cur, e->ty, ST_cstr_to_str("st_string_eq"), NULL,
                                               args, 2, e->line, e->col);
+                if (ST_string_eq_cstr(e->bin.op, "=="))
+                    return eq;
+                return ST_ir_binop(c->cur, ST_IR_ICMP_EQ, e->ty, eq,
+                                   ST_ir_const_int(c->cur, e->ty, 0), e->line, e->col);
+            }
+
+            if (e->bin.l->ty && (e->bin.l->ty->kind == ST_TY_STRUCT || e->bin.l->ty->kind == ST_TY_ARRAY) &&
+                (ST_string_eq_cstr(e->bin.op, "==") || ST_string_eq_cstr(e->bin.op, "!="))) {
+                ST_ir_inst_t *la = ST_lower_agg_operand_addr(c, e->bin.l);
+                ST_ir_inst_t *ra = ST_lower_agg_operand_addr(c, e->bin.r);
+                if (!la || !ra)
+                    return ST_ir_const_int(c->cur, e->ty, 0);
+                ST_ir_inst_t *eq =
+                    ST_lower_agg_eq(c, la, 0, ra, 0, e->bin.l->ty, e->ty, e->line, e->col);
                 if (ST_string_eq_cstr(e->bin.op, "=="))
                     return eq;
                 return ST_ir_binop(c->cur, ST_IR_ICMP_EQ, e->ty, eq,

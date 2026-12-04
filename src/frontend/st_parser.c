@@ -312,17 +312,24 @@ static ST_tyexpr_t *ST_parse_type(ST_parser_t *p) {
         te->inner = ST_parse_type(p);
         return te->inner ? te : NULL;
     }
-    // 'closure' is not a type a program can write: a 'fn(..)' is turned into a closure by the
-    // compiler where it has to hold captures. Spelled out, it is just an unknown type.
+    // 'closure(..) -> R' / 'closure&(..) -> R': a storable closure (owning or borrowing), see DOCS.
+    b8 is_closure_ty = 0, closure_ref_ty = 0;
     if (ST_tok_is_ident(t) && ST_string_eq_cstr(t->text, "closure") &&
         (ST_tok_is_symbol(ST_peek2(p), "(") ||
          (ST_tok_is_symbol(ST_peek2(p), "&") && ST_tok_is_symbol(ST_tok_at(p, p->pos + 2), "(")))) {
-        ST_perr_tok(p, t, "unknown type 'closure'");
-        return NULL;
-    }
-    if (ST_tok_is_kw(t, ST_kfn)) {
+        is_closure_ty = 1;
         p->pos++;
+        if (ST_at_symbol(p, "&")) {
+            closure_ref_ty = 1;
+            p->pos++;
+        }
+    }
+    if (is_closure_ty || ST_tok_is_kw(t, ST_kfn)) {
+        if (!is_closure_ty)
+            p->pos++;
         ST_tyexpr_t *te = ST_tyexpr_new(p->arena, ST_TE_FN, t->line, t->col);
+        te->fn_is_closure = is_closure_ty;
+        te->fn_closure_ref = closure_ref_ty;
         if (!ST_expect_sym(p, "("))
             return NULL;
         while (!ST_at_symbol(p, ")") && p->pos < p->n_tokens) {
@@ -2193,7 +2200,20 @@ static ST_expr_t *ST_parse_lambda(ST_parser_t *p) {
     }
     ST_forrange(0, d->fn.sig.rets.count)
         ST_collect_generic_te(p, d->fn.sig.rets.items[i], &d->fn.sig.generics);
-    if (d->fn.sig.generics.count) {
+    // A lambda may use the generic parameters of the function it is written in ($T of the
+    // enclosing fn is a concrete type by the time the body is instantiated); only generics
+    // introduced by the lambda itself are rejected. The list stays on the lambda so it is
+    // treated as a template until the enclosing function is instantiated.
+    u32 own_generics = 0;
+    ST_forrange(0, d->fn.sig.generics.count) {
+        b8 outer = 0;
+        for (u32 g = 0; g < p->outer_generics.count; g++)
+            if (ST_string_eq(p->outer_generics.items[g], d->fn.sig.generics.items[i]))
+                outer = 1;
+        if (!outer)
+            own_generics++;
+    }
+    if (own_generics) {
         ST_perr(p, ft->line, ft->col,
                 "a lambda can't be generic\n"
                 "give its parameters and return type concrete types");
@@ -2309,7 +2329,39 @@ static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub) {
     ST_token_t *nt = ST_peek(p);
     ST_decl_t *d = ST_decl_new(p->arena, ST_DE_FN, nt ? nt->line : t->line, nt ? nt->col : t->col);
     d->is_pub = is_pub;
-    d->name = ST_expect_ident(p, "a function name");
+    b8 is_operator = 0;
+    ST_string_t operator_text = {0};
+    {
+        // 'fn operator +(a: V, b: V) -> V' / 'fn operator !(self: V) -> bool' / 'fn operator [](..)'
+        ST_token_t *ot = ST_peek(p);
+        ST_token_t *sym = ST_peek2(p);
+        if (ot && sym && ST_tok_is_ident(ot) && ST_string_eq_cstr(ot->text, "operator") &&
+            !ST_tok_is_symbol(sym, "(")) {
+            static const char *ops[] = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=",
+                                        "<", "<=", ">", ">=", "!", "~", "["};
+            for (u32 k = 0; k < sizeof(ops) / sizeof(ops[0]); k++) {
+                if (!ST_tok_is_symbol(sym, ops[k]))
+                    continue;
+                p->pos += 2;
+                operator_text = ST_cstr_to_str((char *)ops[k]);
+                if (ST_string_eq_cstr(operator_text, "[")) {
+                    if (!ST_expect_sym(p, "]"))
+                        return NULL;
+                    operator_text = ST_cstr_to_str((char *)"[]");
+                }
+                is_operator = 1;
+                d->name = ST_cstr_to_str((char *)"operator");
+                break;
+            }
+            if (!is_operator) {
+                ST_perr(p, sym->line, sym->col, "'%.*s' is not an operator that can be overloaded",
+                        (int)sym->text.len, sym->text.data);
+                return NULL;
+            }
+        }
+    }
+    if (!is_operator)
+        d->name = ST_expect_ident(p, "a function name");
     if (!ST_parse_generic_list(p, &d->fn.sig.generics))
         return NULL;
     if (!d->name.len)
@@ -2323,6 +2375,14 @@ static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub) {
     if (!ST_parse_fn_sig(p, &d->fn.sig, 0)) {
         p->type_params.count = type_params_save;
         return NULL;
+    }
+    if (is_operator) {
+        const char *nm = ST_operator_name(operator_text, d->fn.sig.params.count);
+        if (!nm) {
+            ST_perr(p, d->line, d->col, "this operator can't be overloaded");
+            return NULL;
+        }
+        d->name = ST_cstr_to_str((char *)nm);
     }
     ST_forrange(0, d->fn.sig.params.count)
         ST_collect_generic_te(p, d->fn.sig.params.items[i].te, &d->fn.sig.generics);
@@ -2351,7 +2411,11 @@ static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub) {
     if (!ST_expect_sym(p, "{"))
         return NULL;
     ST_da_append_arena(p->arena, &p->fn_name_stack, d->name);
+    u32 outer_save = p->outer_generics.count;
+    ST_forrange(0, d->fn.sig.generics.count)
+        ST_da_append_arena(p->arena, &p->outer_generics, d->fn.sig.generics.items[i]);
     b8 body_ok = ST_parse_body(p, &d->fn.body);
+    p->outer_generics.count = outer_save;
     p->fn_name_stack.count--;
     p->type_params.count = type_params_save;
     if (!body_ok)

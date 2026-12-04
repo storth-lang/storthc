@@ -38,6 +38,7 @@ typedef struct {
     b8 impl_consumed;
     ST_strings_t fn_name_stack;
     ST_strings_t type_params;
+    ST_strings_t outer_generics; // generics of the enclosing fn while its body is parsed
     u32 next_block_id;
     u32 next_trait_impl_id;
     u32 trait_impl_depth; // > 0 while parsing the body of a trait implementation

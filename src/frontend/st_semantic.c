@@ -3134,14 +3134,9 @@ static b8 ST_lambda_analyze(ST_sema_t *se, ST_expr_t *e, ST_decl_t **plam) {
                      "can't pass struct arguments to functions yet; pass what it needs as parameters");
         return 0;
     }
-    if (se->generic_bindings && lam->fn.sig.generics.count) {
-        ST_diag_error(&se->diag, e->line, e->col,
-                      "a generic function with a capture list can't be written inside a generic "
-                      "function yet");
-        return 0;
-    }
     if (se->generic_bindings) {
         lam = ST_lambda_instance(se, lam);
+        lam->fn.sig.generics.count = 0; // its generics were the enclosing fn's, now bound
         e->name = lam->name;
         *plam = lam;
         caps = &lam->fn.caps;
@@ -4013,10 +4008,200 @@ static b8 ST_expr_is_addressable(ST_sema_t *se, ST_expr_t *e) {
     }
 }
 
+
+// ---- operator overloading ---------------------------------------------------------------
+// 'a + b' on a struct/union calls 'fn operator +(..)': a member of a's type, or a free function.
+// (The parser names these op_add op_sub op_mul op_div op_mod op_and op_or op_xor op_shl op_shr
+// op_eq op_ne op_lt op_le op_gt op_ge op_neg op_not op_bitnot op_index.) An operator you didn't
+// write is derived when possible: '!=' from ==, and '<=', '>', '>=' from <. 'a[i]' calls
+// 'operator []' (a pointer result is dereferenced, so it also works as an lvalue), and
+// 'a += b' becomes 'a = a + b'.
+static b8 ST_has_dot_leaf(ST_expr_t *e);
+static b8 ST_op_is(ST_string_t op, const char *a, const char *b);
+
+static b8 ST_is_user_agg(ST_ty_t *t) {
+    return t && (t->kind == ST_TY_STRUCT || t->kind == ST_TY_TAG_UNION) && t->decl;
+}
+
+static ST_string_t ST_member_fn_name(ST_sema_t *se, ST_ty_t *st, ST_string_t mname) {
+    if (!ST_is_user_agg(st))
+        return (ST_string_t){0};
+    ST_inst_info_t *info = ST_inst_info_find(se, st);
+    ST_string_t tname = info ? info->tmpl->name : st->decl->name;
+    u32 total = tname.len + 2 + mname.len;
+    u8 *buf = ST_arena_push(se->arena, total);
+    memcpy(buf, tname.data, tname.len);
+    buf[tname.len] = '_';
+    buf[tname.len + 1] = '_';
+    memcpy(buf + tname.len + 2, mname.data, mname.len);
+    ST_string_t mangled = {.data = buf, .len = total};
+    if (ST_sym_find_in(&se->globals, mangled) || ST_sym_find_in(&se->templates, mangled))
+        return mangled;
+    return (ST_string_t){0};
+}
+
+// ovl: the mangled name the module pass resolved for this file; a root-file function keeps
+// its bare name, so fall back to looking that up.
+static ST_string_t ST_free_fn_name(ST_sema_t *se, ST_string_t ovl, const char *bare) {
+    if (ovl.len)
+        return ovl;
+    ST_string_t b = ST_cstr_to_str((char *)bare);
+    ST_syms_t *os = ST_overload_find(se, b);
+    if (ST_sym_find_in(&se->globals, b) || ST_sym_find_in(&se->templates, b) || (os && os->count))
+        return b;
+    return (ST_string_t){0};
+}
+
+static ST_decl_t *ST_fn_decl_named(ST_sema_t *se, ST_string_t name) {
+    ST_sym_t *g = ST_sym_find_in(&se->globals, name);
+    if (g && g->decl && g->decl->kind == ST_DE_FN)
+        return g->decl;
+    ST_sym_t *t = ST_sym_find_in(&se->templates, name);
+    if (t && t->decl && t->decl->kind == ST_DE_FN)
+        return t->decl;
+    ST_syms_t *os = ST_overload_find(se, name);
+    if (os && os->count == 1 && os->items[0]->decl && os->items[0]->decl->kind == ST_DE_FN)
+        return os->items[0]->decl;
+    return NULL;
+}
+
+// First argument of an operator call: '&x' when the function's first parameter is a pointer.
+static ST_expr_t *ST_op_recv(ST_sema_t *se, ST_string_t fname, ST_expr_t *base, ST_ty_t *bt) {
+    ST_decl_t *md = ST_fn_decl_named(se, fname);
+    if (md && md->fn.sig.params.count && bt && bt->kind != ST_TY_PTR) {
+        ST_tyexpr_t *te = md->fn.sig.params.items[0].te;
+        if (te && te->kind == ST_TE_PTR && ST_expr_is_addressable(se, base)) {
+            ST_expr_t *r = ST_expr_new(se->arena, ST_EX_UNARY, base->line, base->col);
+            r->unary.op = ST_cstr_to_str((char *)"&");
+            r->unary.operand = base;
+            return r;
+        }
+    }
+    return base;
+}
+
+static ST_expr_t *ST_op_call(ST_sema_t *se, ST_string_t fname, ST_expr_t *a, ST_expr_t *b, u32 line,
+                             u32 col) {
+    ST_expr_t *callee = ST_expr_new(se->arena, ST_EX_IDENT, line, col);
+    callee->name = fname;
+    ST_expr_t *call = ST_expr_new(se->arena, ST_EX_CALL, line, col);
+    call->call.callee = callee;
+    ST_arg_t a0 = {.value = a};
+    ST_da_append_arena(se->arena, &call->call.args, a0);
+    if (b) {
+        ST_arg_t a1 = {.value = b};
+        ST_da_append_arena(se->arena, &call->call.args, a1);
+    }
+    return call;
+}
+
+static ST_expr_t *ST_op_not(ST_sema_t *se, ST_expr_t *x, u32 line, u32 col) {
+    ST_expr_t *n = ST_expr_new(se->arena, ST_EX_UNARY, line, col);
+    n->unary.op = ST_cstr_to_str((char *)"!");
+    n->unary.operand = x;
+    return n;
+}
+
+static b8 ST_try_binary_overload(ST_sema_t *se, ST_expr_t *e) {
+    const char *opn = ST_op_fn_name(e->bin.op);
+    if (!opn || ST_has_dot_leaf(e->bin.l) || ST_has_dot_leaf(e->bin.r))
+        return 0;
+    ST_ty_t *lt = ST_type_expr(se, e->bin.l);
+    ST_ty_t *rt = ST_type_expr(se, e->bin.r);
+    if (!lt || !rt || (!ST_is_user_agg(lt) && !ST_is_user_agg(rt)))
+        return 0;
+    ST_string_t op = e->bin.op;
+    u32 line = e->line, col = e->col;
+    ST_expr_t *l = e->bin.l, *r = e->bin.r;
+
+    // 1. the operator itself: 'operator <=' for '<=', ...
+    ST_string_t fname = ST_member_fn_name(se, lt, ST_cstr_to_str((char *)opn));
+    if (!fname.len)
+        fname = ST_free_fn_name(se, e->bin.ovl_fn, opn);
+    ST_expr_t *call = NULL;
+    if (fname.len) {
+        call = ST_op_call(se, fname, ST_op_recv(se, fname, l, lt), r, line, col);
+    } else {
+        // 2. derived: '!=' is !(a == b); '>' is (b < a); '<=' is !(b < a); '>=' is !(a < b)
+        const char *fb = ST_op_fn_fallback(op);
+        if (!fb)
+            return 0;
+        b8 swap = ST_op_is(op, ">", "<=");
+        ST_expr_t *x = swap ? r : l;
+        ST_expr_t *y = swap ? l : r;
+        ST_ty_t *xt = swap ? rt : lt;
+        fname = ST_member_fn_name(se, xt, ST_cstr_to_str((char *)fb));
+        if (!fname.len)
+            fname = ST_free_fn_name(se, e->bin.ovl_fn2, fb);
+        if (!fname.len)
+            return 0;
+        call = ST_op_call(se, fname, ST_op_recv(se, fname, x, xt), y, line, col);
+        b8 negate = ST_op_is(op, "!=", "<=") || ST_op_text_is(op, op.len, ">=");
+        if (negate)
+            call = ST_op_not(se, call, line, col);
+    }
+    *e = *call;
+    e->line = line;
+    e->col = col;
+    return 1;
+}
+
+static b8 ST_try_unary_overload(ST_sema_t *se, ST_expr_t *e, ST_ty_t *t) {
+    const char *opn = NULL;
+    if (e->unary.op.len == 1 && e->unary.op.data[0] == '-')
+        opn = "op_neg";
+    else if (e->unary.op.len == 1 && e->unary.op.data[0] == '!')
+        opn = "op_not";
+    else if (e->unary.op.len == 1 && e->unary.op.data[0] == '~')
+        opn = "op_bitnot";
+    if (!opn || !ST_is_user_agg(t))
+        return 0;
+    ST_string_t fname = ST_member_fn_name(se, t, ST_cstr_to_str((char *)opn));
+    if (!fname.len)
+        fname = ST_free_fn_name(se, e->unary.ovl_fn, opn);
+    if (!fname.len)
+        return 0;
+    ST_expr_t *x = e->unary.operand;
+    u32 line = e->line, col = e->col;
+    ST_expr_t *call = ST_op_call(se, fname, ST_op_recv(se, fname, x, t), NULL, line, col);
+    *e = *call;
+    e->line = line;
+    e->col = col;
+    return 1;
+}
+
+static b8 ST_try_index_overload(ST_sema_t *se, ST_expr_t *e, ST_ty_t *bt) {
+    if (!ST_is_user_agg(bt))
+        return 0;
+    ST_string_t fname = ST_member_fn_name(se, bt, ST_cstr_to_str((char *)"op_index"));
+    if (!fname.len)
+        fname = ST_free_fn_name(se, e->index.ovl_fn, "op_index");
+    if (!fname.len)
+        return 0;
+    ST_decl_t *md = ST_fn_decl_named(se, fname);
+    b8 deref = md && md->fn.sig.rets.count == 1 && md->fn.sig.rets.items[0] &&
+               md->fn.sig.rets.items[0]->kind == ST_TE_PTR;
+    u32 line = e->line, col = e->col;
+    ST_expr_t *call = ST_op_call(se, fname, ST_op_recv(se, fname, e->index.base, bt), e->index.index,
+                                 line, col);
+    if (deref) {
+        ST_expr_t *d = ST_expr_new(se->arena, ST_EX_UNARY, line, col);
+        d->unary.op = ST_cstr_to_str((char *)"*");
+        d->unary.operand = call;
+        call = d;
+    }
+    *e = *call;
+    e->line = line;
+    e->col = col;
+    return 1;
+}
+
 static ST_ty_t *ST_type_unary(ST_sema_t *se, ST_expr_t *e) {
     ST_ty_t *t = ST_type_expr(se, e->unary.operand);
     if (!t)
         return NULL;
+    if (ST_try_unary_overload(se, e, t))
+        return ST_type_expr(se, e);
     ST_string_t op = e->unary.op;
 
     if (ST_string_eq_cstr(op, "-")) {
@@ -4100,6 +4285,8 @@ static void ST_mark_tag_operand(ST_expr_t *e) {
 static ST_ty_t *ST_type_binary(ST_sema_t *se, ST_expr_t *e) {
     ST_ty_t *l = NULL;
     ST_ty_t *r = NULL;
+    if (ST_try_binary_overload(se, e))
+        return ST_type_expr(se, e);
     if (ST_op_is(e->bin.op, "==", "!=")) {
         if (ST_is_kind_access(e->bin.l))
             ST_mark_tag_operand(e->bin.r);
@@ -4271,6 +4458,30 @@ static u32 ST_arg_conv_cost(ST_sema_t *se, ST_ty_t *from, ST_ty_t *to) {
     return 3;
 }
 
+// A bare numeric literal fits several overloads equally well; rank the candidates so the
+// default type wins (i32, then i64 for integers; f64, then f32 for floats).
+static u32 ST_arg_conv_cost_expr(ST_sema_t *se, ST_expr_t *arg, ST_ty_t *from, ST_ty_t *to) {
+    u32 base = ST_arg_conv_cost(se, from, to);
+    if (!arg || !to)
+        return base;
+    ST_expr_t *lit = arg;
+    if (lit->kind == ST_EX_UNARY && lit->unary.op.len == 1 && lit->unary.op.data[0] == '-')
+        lit = lit->unary.operand;
+    if (lit->kind == ST_EX_INT && ST_ty_is_int(to)) {
+        if (to == se->tys.prim[ST_ti32])
+            return 0;
+        if (to == se->tys.prim[ST_ti64])
+            return 1;
+        return 2;
+    }
+    if (lit->kind == ST_EX_FLOAT && ST_ty_is_float(to)) {
+        if (to == se->tys.prim[ST_tf64])
+            return 0;
+        return 1;
+    }
+    return base;
+}
+
 static b8 ST_type_call_try_overload(ST_sema_t *se, ST_expr_t *e, ST_expr_t *callee,
                                     ST_sym_t **out_sym, ST_ty_t **out_fnty) {
     ST_syms_t *ovl = ST_overload_find(se, callee->name);
@@ -4317,7 +4528,8 @@ static b8 ST_type_call_try_overload(ST_sema_t *se, ST_expr_t *e, ST_expr_t *call
                 ok = 0;
                 break;
             }
-            cost += ST_arg_conv_cost(se, arg_tys[p], cand->t->params.items[p]);
+            cost += ST_arg_conv_cost_expr(se, e->call.args.items[p].value, arg_tys[p],
+                                          cand->t->params.items[p]);
         }
         if (!ok)
             continue;
@@ -4718,6 +4930,97 @@ static b8 ST_try_method_call(ST_sema_t *se, ST_expr_t *e) {
     return 1;
 }
 
+// 'x.f(args)' where x has no member 'f' but a free function 'f' exists: call 'f(x, args)'.
+// The receiver is adjusted like a method receiver: '&x' when the first parameter is a
+// pointer and x is not, '*x' in the other direction.
+static b8 ST_has_generic_overload(ST_sema_t *se, ST_string_t name);
+static b8 ST_try_ufcs_call(ST_sema_t *se, ST_expr_t *e) {
+    ST_expr_t *callee = e->call.callee;
+    ST_expr_t *base = callee->field.base;
+    ST_string_t mname = callee->field.name;
+    ST_ty_t *bt = ST_type_expr(se, base);
+    if (!bt)
+        return 0;
+    ST_ty_t *st = bt->kind == ST_TY_PTR ? bt->inner : bt;
+    if (!st || st->is_trait_witness)
+        return 0;
+    if (st->kind == ST_TY_STRING &&
+        (ST_string_eq_cstr(mname, "ptr") || ST_string_eq_cstr(mname, "len")))
+        return 0;
+    if (st->kind == ST_TY_TAG_UNION) {
+        if (ST_string_eq_cstr(mname, "kind") || !st->decl)
+            return 0;
+        ST_forrange(0, st->decl->tag_union.variants.count)
+            if (ST_string_eq(st->decl->tag_union.variants.items[i].name, mname))
+                return 0;
+    }
+    if (st->kind == ST_TY_STRUCT || st->kind == ST_TY_DYN_ARRAY || st->kind == ST_TY_SLICE) {
+        if (st->decl)
+            ST_complete_ty(se, st);
+        ST_forrange(0, st->fields.count)
+            if (ST_string_eq(st->fields.items[i].name, mname))
+                return 0;
+    }
+
+    // a real method of the receiver's type always wins over a free function
+    if ((st->kind == ST_TY_STRUCT || st->kind == ST_TY_TAG_UNION) && st->decl) {
+        ST_inst_info_t *info = ST_inst_info_find(se, st);
+        ST_string_t tname = info ? info->tmpl->name : st->decl->name;
+        u32 total = tname.len + 2 + mname.len;
+        u8 *buf = ST_arena_push(se->arena, total);
+        memcpy(buf, tname.data, tname.len);
+        buf[tname.len] = '_';
+        buf[tname.len + 1] = '_';
+        memcpy(buf + tname.len + 2, mname.data, mname.len);
+        ST_string_t mangled = {.data = buf, .len = total};
+        if (ST_sym_find_in(&se->globals, mangled) || ST_sym_find_in(&se->templates, mangled))
+            return 0;
+    }
+
+    if (callee->field.ufcs_name.len)
+        mname = callee->field.ufcs_name; // the mangled name the module pass resolved
+    ST_sym_t *fsym = ST_sym_find_in(&se->globals, mname);
+    ST_sym_t *tsym = ST_sym_find_in(&se->templates, mname);
+    ST_syms_t *ovl = ST_overload_find(se, mname);
+    b8 is_fn = (fsym && fsym->kind == ST_SYM_FN) ||
+               (tsym && tsym->decl && tsym->decl->kind == ST_DE_FN) || (ovl && ovl->count);
+    if (!is_fn)
+        return 0;
+
+    ST_decl_t *md = fsym && fsym->decl ? fsym->decl : tsym ? tsym->decl : NULL;
+    if (!md && ovl && ovl->count == 1 && ovl->items[0]->decl)
+        md = ovl->items[0]->decl;
+    ST_expr_t *recv = base;
+    if (md && md->kind == ST_DE_FN && md->fn.sig.params.count) {
+        ST_tyexpr_t *recv_te = md->fn.sig.params.items[0].te;
+        b8 want_ptr = recv_te && recv_te->kind == ST_TE_PTR;
+        b8 want_val = recv_te && !want_ptr && recv_te->kind != ST_TE_NAME;
+        (void)want_val;
+        if (want_ptr && bt->kind != ST_TY_PTR) {
+            b8 call_temp = base->kind == ST_EX_CALL || base->kind == ST_EX_STRUCT_LIT;
+            if (call_temp || ST_expr_is_addressable(se, base)) {
+                recv = ST_expr_new(se->arena, ST_EX_UNARY, base->line, base->col);
+                recv->unary.op = ST_cstr_to_str("&");
+                recv->unary.operand = base;
+                recv->unary.implicit_recv = call_temp;
+            }
+        } else if (recv_te && !want_ptr && bt->kind == ST_TY_PTR && recv_te->kind != ST_TE_NAME) {
+            recv = ST_expr_new(se->arena, ST_EX_UNARY, base->line, base->col);
+            recv->unary.op = ST_cstr_to_str("*");
+            recv->unary.operand = base;
+        }
+    }
+
+    callee->kind = ST_EX_IDENT;
+    callee->name = mname;
+    ST_arg_t first = {.value = recv};
+    ST_da_append_arena(se->arena, &e->call.args, first);
+    for (u32 k = e->call.args.count - 1; k > 0; k--)
+        e->call.args.items[k] = e->call.args.items[k - 1];
+    e->call.args.items[0] = first;
+    return 1;
+}
+
 static ST_tyexpr_t *ST_expr_as_tyexpr(ST_sema_t *se, ST_expr_t *e) {
     switch (e->kind) {
         case ST_EX_IDENT: {
@@ -5052,6 +5355,24 @@ static void ST_try_enum_name_call(ST_sema_t *se, ST_expr_t *e) {
 }
 
 static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
+    {
+        // 'x.f(args)' on a value with no member 'f': a free function 'f(x, args)'. A bare name
+        // as the receiver must be a variable (otherwise it is a module or a type).
+        ST_expr_t *uc = e->call.callee;
+        if (uc && uc->kind == ST_EX_FIELD && uc->field.base) {
+            ST_expr_t *ub = uc->field.base;
+            b8 safe = 1;
+            if (ub->kind == ST_EX_IDENT) {
+                ST_sym_t *us = ST_sym_find_expr(se, ub);
+                safe = us && us->kind != ST_SYM_MODULE && us->kind != ST_SYM_TYPE &&
+                       us->kind != ST_SYM_FN;
+            } else if (ub->kind == ST_EX_FIELD) {
+                safe = 0; // could be a module-qualified name, leave it to the existing paths
+            }
+            if (safe)
+                ST_try_ufcs_call(se, e);
+        }
+    }
     if (!ST_try_erased_call(se, e))
         ST_try_closure_call(se, e);
     ST_try_enum_name_call(se, e);
@@ -5927,6 +6248,8 @@ static ST_ty_t *ST_type_index(ST_sema_t *se, ST_expr_t *e) {
     if (ST_expr_is_slice_range(e->index.index))
         return ST_type_slice_expr(se, e);
     ST_ty_t *bt = ST_type_expr(se, e->index.base);
+    if (ST_try_index_overload(se, e, bt))
+        return ST_type_expr(se, e);
     ST_ty_t *it = ST_type_expr(se, e->index.index);
     if (it && !ST_ty_is_int(it))
         ST_diag_error(&se->diag, e->index.index->line, e->index.index->col,
@@ -7333,6 +7656,21 @@ static ST_expr_t *ST_lvalue_root_ident(ST_expr_t *e) {
 }
 
 static void ST_check_assign(ST_sema_t *se, ST_stmt_t *s) {
+    if (s->assign.op.len > 1 && s->assign.lhs && ST_op_fn_name(s->assign.op)) {
+        // 'a += b' on a struct with op_add: a = op_add(a, b)
+        ST_ty_t *lt = ST_type_expr(se, s->assign.lhs);
+        if (ST_is_user_agg(lt)) {
+            const char *opn = ST_op_fn_name(s->assign.op);
+            ST_string_t fname = ST_member_fn_name(se, lt, ST_cstr_to_str((char *)opn));
+            if (!fname.len)
+                fname = ST_free_fn_name(se, s->assign.ovl_fn, opn);
+            if (fname.len) {
+                ST_expr_t *self_arg = ST_op_recv(se, fname, ST_clone_expr(se->arena, s->assign.lhs), lt);
+                s->assign.rhs = ST_op_call(se, fname, self_arg, s->assign.rhs, s->line, s->col);
+                s->assign.op = ST_cstr_to_str((char *)"=");
+            }
+        }
+    }
     if (s->assign.lhs && s->assign.lhs->kind == ST_EX_INDEX &&
         ST_expr_is_slice_range(s->assign.lhs->index.index)) {
         ST_diag_error(&se->diag, s->line, s->col,

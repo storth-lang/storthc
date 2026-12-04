@@ -262,6 +262,11 @@ pub impl Table {
             i += 1;
         }
     }
+
+    fn operator [](self: *Self, key: $K) -> Option($V) {
+        return self.get(key);
+    }
+
 }
 
 #import "Allocator";

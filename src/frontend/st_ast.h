@@ -147,11 +147,14 @@ struct ST_expr_t {
         struct {
             ST_string_t op;
             ST_expr_t *operand;
+            ST_string_t ovl_fn; // mangled 'op_neg' function visible here, if any
             b8 implicit_recv;
         } unary;
         struct {
             ST_string_t op;
             ST_expr_t *l, *r;
+            ST_string_t ovl_fn;  // mangled 'op_add'/'op_eq'/... function visible here, if any
+            ST_string_t ovl_fn2; // same for the derived fallback (op_eq/op_lt)
         } bin;
         struct {
             ST_expr_t *callee;
@@ -160,12 +163,14 @@ struct ST_expr_t {
         struct {
             ST_expr_t *base;
             ST_string_t name;
+            ST_string_t ufcs_name; // mangled name of a free function called 'name', if one is visible
             b8 implicit_payload;
             b8 tag_only;
         } field;
         struct {
             ST_expr_t *base;
             ST_expr_t *index;
+            ST_string_t ovl_fn; // mangled 'op_index' function visible here, if any
         } index;
         struct {
             ST_expr_t *operand;
@@ -264,6 +269,7 @@ struct ST_stmt_t {
             ST_expr_t *lhs;
             ST_string_t op;
             ST_expr_t *rhs;
+            ST_string_t ovl_fn; // for 'a += b': the mangled 'op_add' function, if any
         } assign;
         struct {
             ST_string_t *names;
@@ -547,5 +553,69 @@ void ST_dump_tyexpr(FILE *out, ST_tyexpr_t *te);
 
 #define ST_FN_UNFINISHED_LAMBDA(d) \
     ((d)->kind == ST_DE_FN && (d)->fn.caps.count && !(d)->fn.lambda_done)
+
+
+// ---- operator overloading names ----
+// 'fn operator +(a: V, b: V) -> V' is an ordinary function called "op_add" (a member of an
+// impl block becomes 'V__op_add' as any method does).
+static inline b8 ST_op_text_is(ST_string_t op, u32 n, const char *s) {
+    u32 k = 0;
+    while (s[k])
+        k++;
+    if (n != k)
+        return 0;
+    for (u32 i = 0; i < n; i++)
+        if (op.data[i] != (u8)s[i])
+            return 0;
+    return 1;
+}
+
+// Name for an operator token, `n_params` counting a member's 'self'. NULL when it isn't overloadable.
+static inline const char *ST_operator_name(ST_string_t op, u32 n_params) {
+    u32 n = op.len;
+    if (ST_op_text_is(op, n, "-") && n_params == 1) return "op_neg";
+    if (ST_op_text_is(op, n, "+")) return "op_add";
+    if (ST_op_text_is(op, n, "-")) return "op_sub";
+    if (ST_op_text_is(op, n, "*")) return "op_mul";
+    if (ST_op_text_is(op, n, "/")) return "op_div";
+    if (ST_op_text_is(op, n, "%")) return "op_mod";
+    if (ST_op_text_is(op, n, "&")) return "op_and";
+    if (ST_op_text_is(op, n, "|")) return "op_or";
+    if (ST_op_text_is(op, n, "^")) return "op_xor";
+    if (ST_op_text_is(op, n, "<<")) return "op_shl";
+    if (ST_op_text_is(op, n, ">>")) return "op_shr";
+    if (ST_op_text_is(op, n, "==")) return "op_eq";
+    if (ST_op_text_is(op, n, "!=")) return "op_ne";
+    if (ST_op_text_is(op, n, "<")) return "op_lt";
+    if (ST_op_text_is(op, n, "<=")) return "op_le";
+    if (ST_op_text_is(op, n, ">")) return "op_gt";
+    if (ST_op_text_is(op, n, ">=")) return "op_ge";
+    if (ST_op_text_is(op, n, "!")) return "op_not";
+    if (ST_op_text_is(op, n, "~")) return "op_bitnot";
+    if (ST_op_text_is(op, n, "[]")) return "op_index";
+    return NULL;
+}
+
+// Binary operator (or compound assignment, '+=' -> '+') -> its function name.
+static inline const char *ST_op_fn_name(ST_string_t op) {
+    u32 n = op.len;
+    b8 cmp = n == 2 && op.data[1] == '=' &&
+             (op.data[0] == '=' || op.data[0] == '!' || op.data[0] == '<' || op.data[0] == '>');
+    if (!cmp && n >= 2 && op.data[n - 1] == '=')
+        n--;
+    ST_string_t stripped = {.data = op.data, .len = n};
+    if (n == 1 && (op.data[0] == '!' || op.data[0] == '~'))
+        return NULL;
+    return ST_operator_name(stripped, 2);
+}
+
+// When `op_ne/op_le/op_gt/op_ge` isn't defined: derive it from op_eq / op_lt.
+static inline const char *ST_op_fn_fallback(ST_string_t op) {
+    if (ST_op_text_is(op, op.len, "!=")) return "op_eq";
+    if (ST_op_text_is(op, op.len, "<=") || ST_op_text_is(op, op.len, ">") ||
+        ST_op_text_is(op, op.len, ">="))
+        return "op_lt";
+    return NULL;
+}
 
 #endif

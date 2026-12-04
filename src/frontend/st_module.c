@@ -136,6 +136,7 @@ typedef struct {
     b8 ok; // false if this module failed to load/process
     ST_ht_t all_decls; // bare name -> ST_string_t* mangled name (every decl)
     ST_ht_t exports;   // bare name -> ST_string_t* mangled name (pub only)
+    ST_ht_t transitive; // what this module itself imports; importers see it too
 } ST_module_entry_t;
 
 typedef struct {
@@ -172,19 +173,21 @@ static ST_string_t ST_mangle(ST_arena_t *a, ST_string_t prefix, ST_string_t name
 
 #define ST_MOD_AMBIGUOUS ((ST_string_t *)1)
 
-static void ST_mod_merge_exports(ST_arena_t *arena, ST_ht_t *auto_exposed,
-                                 ST_module_entry_t *dep) {
-    ST_forrange(0, dep->exports.capacity) {
-        ST_ht_generic_t *k = dep->exports.slots[i].key;
+static void ST_mod_merge_table(ST_arena_t *arena, ST_ht_t *auto_exposed, ST_ht_t *src) {
+    ST_forrange(0, src->capacity) {
+        ST_ht_generic_t *k = src->slots[i].key;
         if (!k || k == (ST_ht_generic_t *)1)
             continue; // empty slot or tombstone
         ST_string_t bare = {.data = k->tag, .len = k->size};
-        ST_string_t *mangled = (ST_string_t *)dep->exports.slots[i].value->tag;
+        ST_string_t *mangled = (ST_string_t *)src->slots[i].value->tag;
+        if (mangled == ST_MOD_AMBIGUOUS)
+            continue; // ambiguity inside a dependency is its own business
 
         ST_ht_generic_t existing = ST_ht_get(auto_exposed, ST_mod_key(bare));
         if (existing.tag == (void *)ST_MOD_AMBIGUOUS)
             continue; // already known-ambiguous, stays that way
-        if (existing.tag && existing.tag != (void *)mangled) {
+        if (existing.tag && existing.tag != (void *)mangled &&
+            !ST_string_eq(*(ST_string_t *)existing.tag, *mangled)) {
             ST_ht_generic_t *hk = ST_arena_push(arena, sizeof(*hk));
             hk->tag = bare.data;
             hk->size = bare.len;
@@ -200,12 +203,62 @@ static void ST_mod_merge_exports(ST_arena_t *arena, ST_ht_t *auto_exposed,
     }
 }
 
+static void ST_mod_merge_exports(ST_arena_t *arena, ST_ht_t *auto_exposed, ST_module_entry_t *dep) {
+    ST_mod_merge_table(arena, auto_exposed, &dep->exports);
+}
+
+// Names reachable through `dep` (its pub declarations and what it imports in turn). A file can
+// call these and use them as types without importing them itself, but a bare variable name is
+// never rewritten to one, so locals like 'sum' or 'count' are safe.
+static void ST_mod_merge_reachable(ST_arena_t *arena, ST_ht_t *trans, ST_module_entry_t *dep) {
+    ST_mod_merge_table(arena, trans, &dep->exports);
+    if (dep->transitive.capacity)
+        ST_mod_merge_table(arena, trans, &dep->transitive);
+}
+
 typedef struct {
     ST_module_ctx_t *ctx;
     ST_ht_t *self_renames;   // bare name -> ST_string_t* (this file's own decls)
     ST_ht_t *import_aliases; // alias -> ST_module_entry_t*
     ST_ht_t *auto_exposed;   // bare name -> ST_string_t* mangled, or ST_MOD_AMBIGUOUS
+    ST_ht_t *trans_exposed;  // same, for names reachable only through dependencies
 } ST_module_rw_t;
+
+
+static ST_string_t ST_modrw_trans(ST_module_rw_t *rw, ST_string_t bare) {
+    if (!rw->trans_exposed)
+        return (ST_string_t){0};
+    ST_ht_generic_t a = ST_ht_get(rw->trans_exposed, ST_mod_key(bare));
+    if (a.tag && a.tag != (void *)ST_MOD_AMBIGUOUS)
+        return *(ST_string_t *)a.tag;
+    return (ST_string_t){0};
+}
+
+// Mangled name of the function `bare` as seen from this file, or an empty string.
+static ST_string_t ST_modrw_fn_named(ST_module_rw_t *rw, const char *bare) {
+    ST_string_t key = ST_cstr_to_str((char *)bare);
+    ST_ht_generic_t r = ST_ht_get(rw->self_renames, ST_mod_key(key));
+    if (r.tag)
+        return *(ST_string_t *)r.tag;
+    if (rw->auto_exposed) {
+        ST_ht_generic_t a = ST_ht_get(rw->auto_exposed, ST_mod_key(key));
+        if (a.tag && a.tag != (void *)ST_MOD_AMBIGUOUS)
+            return *(ST_string_t *)a.tag;
+    }
+    return ST_modrw_trans(rw, key);
+}
+
+static ST_string_t ST_modrw_fn_named_str(ST_module_rw_t *rw, ST_string_t bare) {
+    ST_ht_generic_t r = ST_ht_get(rw->self_renames, ST_mod_key(bare));
+    if (r.tag)
+        return *(ST_string_t *)r.tag;
+    if (rw->auto_exposed) {
+        ST_ht_generic_t a = ST_ht_get(rw->auto_exposed, ST_mod_key(bare));
+        if (a.tag && a.tag != (void *)ST_MOD_AMBIGUOUS)
+            return *(ST_string_t *)a.tag;
+    }
+    return ST_modrw_trans(rw, bare);
+}
 
 static void ST_modrw_expr(ST_module_rw_t *rw, ST_expr_t *e);
 static void ST_modrw_stmt(ST_module_rw_t *rw, ST_stmt_t *s);
@@ -247,6 +300,11 @@ static void ST_modrw_tyexpr(ST_module_rw_t *rw, ST_tyexpr_t *te) {
                 ST_ht_generic_t a = ST_ht_get(rw->auto_exposed, ST_mod_key(te->name));
                 if (a.tag && a.tag != (void *)ST_MOD_AMBIGUOUS)
                     te->name = *(ST_string_t *)a.tag;
+                else if (!a.tag) {
+                    ST_string_t t = ST_modrw_trans(rw, te->name);
+                    if (t.len)
+                        te->name = t;
+                }
             }
         }
     }
@@ -298,15 +356,35 @@ static void ST_modrw_expr(ST_module_rw_t *rw, ST_expr_t *e) {
 
         case ST_EX_UNARY:
             ST_modrw_expr(rw, e->unary.operand);
+            if (e->unary.op.len == 1 && e->unary.op.data[0] == '-')
+                e->unary.ovl_fn = ST_modrw_fn_named(rw, "op_neg");
+            else if (e->unary.op.len == 1 && e->unary.op.data[0] == '!')
+                e->unary.ovl_fn = ST_modrw_fn_named(rw, "op_not");
+            else if (e->unary.op.len == 1 && e->unary.op.data[0] == '~')
+                e->unary.ovl_fn = ST_modrw_fn_named(rw, "op_bitnot");
             break;
 
-        case ST_EX_BINARY:
+        case ST_EX_BINARY: {
             ST_modrw_expr(rw, e->bin.l);
             ST_modrw_expr(rw, e->bin.r);
+            const char *opn = ST_op_fn_name(e->bin.op);
+            if (opn)
+                e->bin.ovl_fn = ST_modrw_fn_named(rw, opn);
+            const char *fbn = ST_op_fn_fallback(e->bin.op);
+            if (fbn)
+                e->bin.ovl_fn2 = ST_modrw_fn_named(rw, fbn);
             break;
+        }
 
         case ST_EX_CALL:
             ST_modrw_expr(rw, e->call.callee);
+            if (e->call.callee->kind == ST_EX_IDENT && !e->call.callee->from_module) {
+                ST_string_t t = ST_modrw_trans(rw, e->call.callee->name);
+                if (t.len)
+                    e->call.callee->name = t;
+            }
+            if (e->call.callee->kind == ST_EX_FIELD)
+                e->call.callee->field.ufcs_name = ST_modrw_fn_named_str(rw, e->call.callee->field.name);
             ST_forrange(0, e->call.args.count) ST_modrw_expr(rw, e->call.args.items[i].value);
             break;
 
@@ -343,6 +421,7 @@ static void ST_modrw_expr(ST_module_rw_t *rw, ST_expr_t *e) {
         case ST_EX_INDEX:
             ST_modrw_expr(rw, e->index.base);
             ST_modrw_expr(rw, e->index.index);
+            e->index.ovl_fn = ST_modrw_fn_named(rw, "op_index");
             break;
 
         case ST_EX_CAST:
@@ -361,6 +440,11 @@ static void ST_modrw_expr(ST_module_rw_t *rw, ST_expr_t *e) {
                         ST_ht_get(rw->auto_exposed, ST_mod_key(e->struct_lit.type_name));
                     if (a.tag && a.tag != (void *)ST_MOD_AMBIGUOUS)
                         e->struct_lit.type_name = *(ST_string_t *)a.tag;
+                    else if (!a.tag) {
+                        ST_string_t t = ST_modrw_trans(rw, e->struct_lit.type_name);
+                        if (t.len)
+                            e->struct_lit.type_name = t;
+                    }
                 }
             }
             ST_forrange(0, e->struct_lit.generic_args.count)
@@ -444,10 +528,14 @@ static void ST_modrw_stmt(ST_module_rw_t *rw, ST_stmt_t *s) {
             ST_modrw_tyexpr(rw, s->decl.te);
             ST_modrw_expr(rw, s->decl.init);
             break;
-        case ST_ST_ASSIGN:
+        case ST_ST_ASSIGN: {
             ST_modrw_expr(rw, s->assign.lhs);
             ST_modrw_expr(rw, s->assign.rhs);
+            const char *opn = s->assign.op.len > 1 ? ST_op_fn_name(s->assign.op) : NULL;
+            if (opn)
+                s->assign.ovl_fn = ST_modrw_fn_named(rw, opn);
             break;
+        }
         case ST_ST_MULTI_BIND:
             ST_forrange(0, s->multi.values.count) ST_modrw_expr(rw, s->multi.values.items[i]);
             break;
@@ -671,6 +759,8 @@ static b8 ST_module_process_file(ST_module_ctx_t *ctx, ST_string_t path, ST_stri
     ST_ht_init(ctx->arena, &import_aliases, 8);
     ST_ht_t auto_exposed;
     ST_ht_init(ctx->arena, &auto_exposed, 16);
+    ST_ht_t trans_exposed;
+    ST_ht_init(ctx->arena, &trans_exposed, 16);
 
     ST_string_t sibling_root = ST_mod_dirname(ST_mod_dirname(path));
 
@@ -708,6 +798,7 @@ static b8 ST_module_process_file(ST_module_ctx_t *ctx, ST_string_t path, ST_stri
             hk->size = d->import_.alias.len;
             ST_ht_set(&import_aliases, hk, (ST_ht_generic_t){.tag = dep, .size = 0});
             ST_mod_merge_exports(ctx->arena, &auto_exposed, dep);
+            ST_mod_merge_reachable(ctx->arena, &trans_exposed, dep);
             continue;
         }
         if (!is_root) {
@@ -720,7 +811,7 @@ static b8 ST_module_process_file(ST_module_ctx_t *ctx, ST_string_t path, ST_stri
         }
     }
 
-    ST_module_rw_t rw = {.ctx = ctx, .self_renames = &self_renames, .import_aliases = &import_aliases, .auto_exposed = &auto_exposed};
+    ST_module_rw_t rw = {.ctx = ctx, .self_renames = &self_renames, .import_aliases = &import_aliases, .auto_exposed = &auto_exposed, .trans_exposed = &trans_exposed};
     ctx->diag->src = ST_srcmap_get(ctx->srcs, path);
     ctx->diag->file = path;
     ST_forrange(0, prog.decls.count) {
@@ -741,6 +832,7 @@ static b8 ST_module_process_file(ST_module_ctx_t *ctx, ST_string_t path, ST_stri
         ST_da_append_arena(ctx->arena, merged, d);
     }
 
+    entry->transitive = trans_exposed;
     entry->in_progress = 0;
     entry->ok = ok && ctx->diag->n_errors == 0;
     return entry->ok;
@@ -767,6 +859,8 @@ b8 ST_modules_process(ST_arena_t *arena, ST_program_t *root_prog, ST_string_t ro
     ST_ht_init(arena, &self_renames, 1);
     ST_ht_init(arena, &import_aliases, 8);
     ST_ht_init(arena, &auto_exposed, 16);
+    ST_ht_t trans_exposed;
+    ST_ht_init(arena, &trans_exposed, 16);
 
     b8 ok = 1;
     ST_forrange(0, root_prog->decls.count) {
@@ -800,9 +894,17 @@ b8 ST_modules_process(ST_arena_t *arena, ST_program_t *root_prog, ST_string_t ro
         hk->size = d->import_.alias.len;
         ST_ht_set(&import_aliases, hk, (ST_ht_generic_t){.tag = dep, .size = 0});
         ST_mod_merge_exports(arena, &auto_exposed, dep);
+        ST_mod_merge_reachable(arena, &trans_exposed, dep);
     }
 
-    ST_module_rw_t rw = {.ctx = &ctx, .self_renames = &self_renames, .import_aliases = &import_aliases, .auto_exposed = &auto_exposed};
+    // the root file's own declarations shadow imported names of the same spelling
+    ST_forrange(0, root_prog->decls.count) {
+        ST_decl_t *rd = root_prog->decls.items[i];
+        if (rd && rd->kind != ST_DE_IMPORT && rd->name.len)
+            ST_mod_map_put(arena, &self_renames, rd->name, rd->name);
+    }
+
+    ST_module_rw_t rw = {.ctx = &ctx, .self_renames = &self_renames, .import_aliases = &import_aliases, .auto_exposed = &auto_exposed, .trans_exposed = &trans_exposed};
     diag->src = ST_srcmap_get(srcs, root_file);
     diag->file = root_file;
     ST_forrange(0, root_prog->decls.count) {

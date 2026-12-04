@@ -1,4 +1,3 @@
-// Every run of decimal digits in `s` as a non-negative integer.
 pub fn parse_ints(s: string) -> [..]i64 {
     out : [..]i64;
     cur : i64 = 0;
