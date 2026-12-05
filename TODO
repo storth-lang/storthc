@@ -164,3 +164,118 @@ Template generics and trait generic should be treated differently by the compile
 It resolves them as if they are the exact same.
 
 If object file already exists it should not rebuild in windows in linux this is not an issue.
+
+# Fix test data
+- [ ] Fix `[2]i64` array-return miscompile (32-array-return)
+- [ ] Fix `Iter` -> `Iterators` import in 34-ufcs, 39-aoc1-chain
+- [ ] Fix 28-format cwd dependency
+- [ ] Remove pointer/ASLR output from tests
+- [ ] Remove absolute paths from expected output
+
+# Remove fasm
+- [ ] Delete `src/backend/st_fasm_x86_64_linux.c`, `src/backend/st_fasm.h` "20261205-131747"
+- [ ] `st_main.c`: remove include, `use_fasm` params/branches, 4 `--fasm` flags, `FASM` const
+- [ ] `st_dwarf.c/.h`: remove `ST_dwarf_emit_fasm_asan_lines`
+- [ ] `st_address_sanitizer.c/.h`: remove fasm runtime src and `use_fasm` arg
+- [ ] `st_ir.h`: remove fasm comment
+- [ ] `TODO`, `CHANGELOG.txt`, `tasks/20260921-023501`, CLI docs: update
+- [ ] `grep -rni fasm .` returns nothing
+- [ ] Decide keep/delete `st_nasm_x64_win32.c`
+
+# cbuild
+- [ ] `cbuild.c` bootstrap (`cc -o cbuild cbuild.c`), includes `src/utils/*.c`
+- [ ] Self-rebuild when `cbuild.c` / utils change
+- [ ] Utils: mtime, mkdir_p, rm -rf, copy file, read/write file, getenv, recursive dir walk
+- [ ] Windows impls of the above
+- [ ] Remove `stdbuf` from `st_process_linux.c`
+- [ ] Per-platform source discovery
+- [ ] Incremental builds (mtime + `-MMD` .d files)
+- [ ] Parallel compile (`-j N`)
+- [ ] `$CC` support (gcc/clang/cl)
+- [ ] Single-source version + git hash + dirty flag
+- [ ] Replace `config.mk` with `cbuild_config.h`
+- [ ] Autodetect dynamic linker + libc path
+- [ ] Preflight check for nasm, ld (libclang if bindgen)
+- [ ] `compile_commands.json`
+- [ ] Debug/release profiles
+- [ ] Pass all `ST_*` / `STORTHC_*` defines
+- [ ] Subcommands: build, clean, help, test, install (build first, atomic), uninstall, asan
+- [ ] Flags: `--werror`, `-j`, `-v`, `--release`, `--cc`
+- [ ] Delete `Makefile`, `config.mk`, `build.bat`
+- [ ] Update README build section, CONTRIBUTION, setup chapter, `.gitignore`
+- [ ] Verify on Windows
+
+# JSON tests
+- [ ] Decide layout (single `tests.json` vs per-dir) and long-output handling
+- [ ] `src/utils/st_json.c` reader/writer, stable pretty-printed output
+- [ ] Runner in cbuild: temp dir, timeout, parallel
+- [ ] Normalize output (ANSI, abs paths, timings)
+- [ ] Run-pass asserts: exit, stdout, stderr
+- [ ] Compile-fail asserts: exit, stage, diagnostics (line/col/substring)
+- [ ] Diff output on failure
+- [ ] `cbuild test [name|glob]`, `cbuild test --update [name]`
+- [ ] Option matrix (`--noopt` vs default)
+- [ ] Non-zero exit on failure, summary line
+- [ ] Convert existing 38 tests
+- [ ] Delete `st_tester.c`, `set.sh`, `tests/NOTES.txt`, `tests/TODO.txt`, `record.sth`
+
+## New tests
+- [ ] Missing main
+- [ ] Non-pub main
+- [ ] Duplicate decl
+- [ ] Return type mismatch
+- [ ] Recursive struct
+- [ ] Cyclic const alias
+- [ ] Unterminated string
+- [ ] NUL/unexpected char
+- [ ] Too-deep nesting
+- [ ] Bad import (incl. slash)
+- [ ] Const index OOB
+- [ ] Literal doesn't fit type
+- [ ] Unterminated if/else if
+- [ ] Optimizer (`dump ir`, `--optstats`)
+- [ ] Address sanitizer
+- [ ] DWARF
+- [ ] `#asm`
+- [ ] defer / goto / enum_flag
+- [ ] Extern C ABI (floats, multi-return)
+- [ ] Comptime / directives
+- [ ] Lexer/parser isolation
+- [ ] Modules: Json, Math, Parse, Iterators (more for Hash, Os, String)
+
+### Bugs to fix
+- [ ] Constant `1/0` accepted (SIGFPE at runtime)
+- [ ] Huge int literal accepted silently
+- [ ] Invalid UTF-8 string literal accepted
+- [ ] `[99999999999]i64` accepted, no size limit
+- [ ] Retest trait generic vs template, `[]T` vs `[N]T` in traits
+
+# CI / docs
+- [ ] CI: `cc -o cbuild cbuild.c && ./cbuild build && ./cbuild test` on push + PR
+- [ ] CI: install only nasm + binutils
+- [ ] CI: ASan/UBSan job, `--werror`, gcc + clang matrix, Windows job
+- [ ] Decide bindgen (`BIND_GENERATOR=1`) CI vs move out of compiler
+- [ ] README: hello-world, requirements (nasm, ld), status checklist, typos
+- [ ] DOCS.txt: fix `+= -= *= /=`, missing sections, default-param example, fences, tag-union example
+- [ ] Pick one doc source (DOCS.txt vs how-to/docs)
+- [ ] how-to: five commands not three, CLI flags (add `--import_dir --quiet --nodebug`)
+- [ ] how-to: chapters for lambdas/closures, operator overloading, iterators, UFCS, slicing, type_info/print
+- [ ] New docs: architecture, ABI, stdlib reference, grammar, testing
+- [ ] Header + optimizer + semantic/lower comments
+- [ ] LICENSE: remove stray `nso`, add title
+- [ ] Rename `CONTRIBUTION.md` -> `CONTRIBUTING.md`, add build/test/style
+- [ ] SECURITY.md, issue/PR templates, `.mailmap`
+- [ ] Merge trackers (TODO, BUGS.txt, NOTES.txt, tests/TODO.txt, tasks/)
+- [ ] Clean `tasks/` (dupes, priorities)
+- [ ] Prune fixed `BUGS.txt` entries
+- [ ] CHANGELOG version headings
+- [ ] Tag v0.2.0 / release
+
+# Later
+- [ ] Split giant functions (`ST_lower_stmt_impl`, `ST_ct_compile_stmt/expr`, `ST_type_call`)
+- [ ] Split `st_semantic.c`
+- [ ] Comptime on SSA IR
+- [ ] Move `st_clang_bindgen.h` out of header
+- [ ] Audit raw malloc/calloc/realloc for NULL checks
+- [ ] Optimizer passes: dominators, GVN, LICM, strength reduction, inlining, jump threading
+- [ ] Windows plan

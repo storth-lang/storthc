@@ -114,6 +114,12 @@ static void ST_lower_scan_stmt(ST_lower_ctx_t *c, ST_stmt_t *s);
 static ST_ir_inst_t *ST_lower_struct_addr(ST_lower_ctx_t *c, ST_expr_t *e, ST_ty_t *st);
 
 static ST_ty_t *ST_lower_part_ty(ST_lower_ctx_t *c, ST_ty_t *st, u32 part);
+
+// Aggregates that cross a call boundary as ABI parts (eightbytes), not as one scalar value.
+static b8 ST_lower_ty_is_part_aggregate(ST_ty_t *t) {
+    return t && (t->kind == ST_TY_STRUCT || t->kind == ST_TY_TAG_UNION || t->kind == ST_TY_SLICE ||
+                 t->kind == ST_TY_DYN_ARRAY || t->kind == ST_TY_ARRAY);
+}
 static void ST_lower_append_ret_tys(ST_lower_ctx_t *c, ST_ty_t *fn_ty, ST_ty_t *rt);
 static ST_ty_t *ST_lower_indirect_fn_ty(ST_lower_ctx_t *c, ST_ty_t *callee_ty);
 static void ST_lower_push_string_arg(ST_lower_ctx_t *c, ST_ir_inst_t **out, u32 *count,
@@ -1053,7 +1059,9 @@ static ST_ir_inst_t *ST_lower_struct_addr(ST_lower_ctx_t *c, ST_expr_t *e, ST_ty
         return ST_lower_union_construct_addr(c, e);
     if (e->kind == ST_EX_STRUCT_LIT) {
         ST_ir_inst_t *slot = ST_ir_alloca(c->fn, &c->sema->tys, st, (ST_string_t){0}, e->line, e->col);
-        if (e->struct_lit.is_bracket_lit)
+        if (st->kind == ST_TY_ARRAY)
+            ST_lower_array_lit_into(c, slot, 0, st, e);
+        else if (e->struct_lit.is_bracket_lit)
             ST_lower_bracket_lit_into(c, slot, st, e);
         else
             ST_lower_struct_lit_into(c, slot, 0, st, e);
@@ -2146,9 +2154,7 @@ static ST_ir_inst_t *ST_lower_call_raw(ST_lower_ctx_t *c, ST_expr_t *e) {
 static ST_ir_inst_t *ST_lower_call(ST_lower_ctx_t *c, ST_expr_t *e) {
     ST_ir_inst_t *result = ST_lower_call_raw(c, e);
 
-    if (e->ty && (e->ty->kind == ST_TY_STRUCT || e->ty->kind == ST_TY_TAG_UNION ||
-                  e->ty->kind == ST_TY_DYN_ARRAY || e->ty->kind == ST_TY_SLICE) &&
-        e->ty->size > 0) {
+    if (ST_lower_ty_is_part_aggregate(e->ty) && e->ty->size > 0) {
         ST_ir_inst_t *slot = ST_ir_alloca(c->fn, &c->sema->tys, e->ty, (ST_string_t){0}, e->line, e->col);
         u32 n_eb = ST_abi_part_count(e->ty);
         ST_forrange(0, n_eb) {
@@ -3548,10 +3554,7 @@ static void ST_lower_stmt_impl(ST_lower_ctx_t *c, ST_stmt_t *s) {
                                   c->ret_ty->kind == ST_TY_SLICE;
             b8 agg_ret = !arr_to_slice_ret && s->ret.values.count == 1 &&
                         s->ret.values.items[0]->ty &&
-                        (s->ret.values.items[0]->ty->kind == ST_TY_STRUCT ||
-                         s->ret.values.items[0]->ty->kind == ST_TY_TAG_UNION ||
-                         s->ret.values.items[0]->ty->kind == ST_TY_SLICE ||
-                         s->ret.values.items[0]->ty->kind == ST_TY_DYN_ARRAY);
+                        ST_lower_ty_is_part_aggregate(s->ret.values.items[0]->ty);
             b8 str_ret = s->ret.values.count == 1 && s->ret.values.items[0]->ty &&
                         s->ret.values.items[0]->ty->kind == ST_TY_STRING;
 
@@ -3624,8 +3627,7 @@ static void ST_lower_stmt_impl(ST_lower_ctx_t *c, ST_stmt_t *s) {
                 ST_forrange(0, s->ret.values.count) {
                     ST_expr_t *rv = s->ret.values.items[i];
                     ST_ty_t *vty = rv->ty;
-                    if (vty && (vty->kind == ST_TY_STRUCT || vty->kind == ST_TY_TAG_UNION ||
-                                vty->kind == ST_TY_SLICE || vty->kind == ST_TY_DYN_ARRAY)) {
+                    if (ST_lower_ty_is_part_aggregate(vty)) {
                         ST_ir_inst_t *addr = ST_lower_struct_addr(c, rv, vty);
                         u32 n_eb = ST_abi_part_count(vty);
                         ST_ty_t *decl_ty = i < c->n_ret_decl ? c->ret_decl[i] : NULL;
@@ -4233,9 +4235,7 @@ static ST_ty_t *ST_lower_part_ty(ST_lower_ctx_t *c, ST_ty_t *st, u32 part) {
 }
 
 static void ST_lower_append_ret_tys(ST_lower_ctx_t *c, ST_ty_t *fn_ty, ST_ty_t *rt) {
-    if (rt && (rt->kind == ST_TY_STRUCT || rt->kind == ST_TY_TAG_UNION ||
-               rt->kind == ST_TY_STRING || rt->kind == ST_TY_SLICE ||
-               rt->kind == ST_TY_DYN_ARRAY) && rt->size > 0) {
+    if (rt && (ST_lower_ty_is_part_aggregate(rt) || rt->kind == ST_TY_STRING) && rt->size > 0) {
         u32 n_parts = ST_abi_part_count(rt);
         ST_forrange(0, n_parts)
             ST_da_append_arena(c->arena, &fn_ty->rets, ST_lower_part_ty(c, rt, i));
