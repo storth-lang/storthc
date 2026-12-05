@@ -1,5 +1,7 @@
 # This does not work
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 100
-- TAGS:
+- TAGS: frontend
+
+This was array return bugs.
