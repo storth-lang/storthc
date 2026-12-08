@@ -96,5 +96,5 @@ pub fn format(fmt: string, args: $T...) -> string {
 #load "String_Builder.st";
 
 #import "Libc";
-#import "Allocator";
-#import "Logger";
+#import "Mem";
+#import "Prelude";

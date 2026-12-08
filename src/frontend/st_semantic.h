@@ -62,6 +62,14 @@ typedef struct {
 
 typedef struct ST_scope_t ST_scope_t;
 
+typedef struct ST_exp_ctx_t ST_exp_ctx_t;
+struct ST_exp_ctx_t {
+    ST_ht_t *outer_bindings;
+    b8 outer_stamp;
+    ST_string_t user_file;
+    ST_exp_ctx_t *parent;
+};
+
 struct ST_scope_t {
     ST_ht_t table;
     ST_scope_t *parent;
@@ -94,6 +102,10 @@ typedef struct {
     ST_ht_t overloads;
     ST_ht_t trait_witnesses;
     ST_ht_t *generic_bindings;
+
+    ST_decls_t expansions;
+    u32 n_expansions;
+    ST_exp_ctx_t *exp_ctx;
 
     b8 stamp_tyexprs;
     u32 n_fn_instances;

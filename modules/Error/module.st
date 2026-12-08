@@ -96,5 +96,5 @@ pub impl Result {
 }
 
 #import "Libc";
-#import "Logger";
+#import "Prelude";
 #import "Os";

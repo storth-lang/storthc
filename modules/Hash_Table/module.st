@@ -34,8 +34,8 @@ pub impl Table {
 
     fn ensure_init(self: *Self, loc : Source_Code_Location) {
         has_alloc := cast(*void) self.allocator.self != null;
-        has_hash  := cast(*void) self.hash_fn != null;
-        has_cmp   := cast(*void) self.cmp_fn != null;
+        has_hash  := cast(*void) self.hash_fn.call != null;
+        has_cmp   := cast(*void) self.cmp_fn.call != null;
 
         if has_alloc then return;
 
@@ -47,12 +47,12 @@ pub impl Table {
     }
 
     fn hash_of(self: *Self, key: $K) -> u32 {
-        if cast(*void) self.hash_fn == null then return hash(key);
+        if cast(*void) self.hash_fn.call == null then return hash(key);
         return self.hash_fn(key);
     }
 
     fn keys_equal(self: *Self, a: $K, b: $K) -> bool {
-        if cast(*void) self.cmp_fn == null then return cmp(a, b);
+        if cast(*void) self.cmp_fn.call == null then return cmp(a, b);
         return self.cmp_fn(a, b);
     }
 
@@ -267,6 +267,15 @@ pub impl Table {
         return self.get(key);
     }
 
+}
+
+pub fn for_expansion(self: *Table($K, $V), body: #body) {
+    i : i64 = 0;
+    while i < self.entries.capacity {
+        e := &self.entries.items[i];
+        i += 1;
+        if e.hash >= 2 then body(e.key, e.value);
+    }
 }
 
 #import "Allocator";

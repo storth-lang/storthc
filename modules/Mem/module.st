@@ -40,9 +40,13 @@ pub fn set_allocator(a: Allocator) {
     allocator = a;
 }
 
+pub fn get_allocator() -> Allocator {
+    return allocator;
+}
+
 #load "Flat_Pool.st";
 #load "Temp_Allocator.st";
 
 #import "Libc";
 #import "Error";
-#import "Logger";
+#import "Prelude";

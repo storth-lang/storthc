@@ -580,6 +580,8 @@ static void ST_modrw_stmt(ST_module_rw_t *rw, ST_stmt_t *s) {
             ST_forrange(0, s->ret.values.count) ST_modrw_expr(rw, s->ret.values.items[i]);
             break;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
             ST_modrw_body(rw, &s->block);
             break;
         case ST_ST_COMPTIME_BLOCK:

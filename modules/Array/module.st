@@ -126,5 +126,5 @@ pub fn sum(arr: [..]$T) -> $T {
     return r;
 }
 
-#import "Allocator";
+#import "Mem";
 

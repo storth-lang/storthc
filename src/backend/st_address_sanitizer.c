@@ -153,6 +153,8 @@ static void ST_asan_walk_stmt(ST_arena_t *arena, ST_stmt_t *s, ST_string_t file)
             ST_forrange(0, s->ret.values.count) ST_asan_walk_expr(arena, s->ret.values.items[i], file);
             break;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
             ST_asan_walk_stmts(arena, &s->block, file);
             break;
         case ST_ST_DEFER:

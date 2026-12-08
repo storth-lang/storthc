@@ -8,6 +8,15 @@ struct ST_lower_loop_t {
     ST_ir_block_t *con_target;
     u32 defer_count;
     ST_lower_loop_t *parent;
+    u32 con_defer_count;
+    b8 split_defer;
+};
+
+typedef struct ST_lower_exp_t ST_lower_exp_t;
+struct ST_lower_exp_t {
+    ST_ir_block_t *end;
+    u32 defer_count;
+    ST_lower_exp_t *parent;
 };
 
 struct ST_lower_defers_t {
@@ -42,6 +51,7 @@ typedef struct {
     ST_ht_t labels;
     ST_ht_t addr_taken;
     ST_lower_loop_t *loop;
+    ST_lower_exp_t *exp;
     ST_lower_defers_t defers;
     ST_ir_blocks_t label_blocks;
 
@@ -309,6 +319,8 @@ static void ST_lower_scan_stmt(ST_lower_ctx_t *c, ST_stmt_t *s) {
             ST_forrange(0, s->ret.values.count) ST_lower_scan_expr(c, s->ret.values.items[i]);
             break;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
             ST_forrange(0, s->block.count) ST_lower_scan_stmt(c, s->block.items[i]);
             break;
         case ST_ST_ASM:
@@ -3148,6 +3160,8 @@ static b8 ST_stmt_unsafe_for_promote(ST_stmt_t *s, ST_string_t name) {
                     return 1;
             return 0;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
             for (u32 k = 0; k < s->block.count; k++)
                 if (ST_stmt_unsafe_for_promote(s->block.items[k], name))
                     return 1;
@@ -3235,6 +3249,8 @@ static void ST_lower_stmt(ST_lower_ctx_t *c, ST_stmt_t *s) {
         case ST_ST_FOR_RANGE:
         case ST_ST_FOR_ARRAY:
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
             ST_lower_scope_restore(c, mark);
             break;
         default:
@@ -3758,9 +3774,51 @@ static void ST_lower_stmt_impl(ST_lower_ctx_t *c, ST_stmt_t *s) {
                 ST_diag_error(&c->diag, s->line, s->col, "'continue': used outside of a loop");
                 break;
             }
-            ST_lower_run_defers(c, c->loop->defer_count);
+            ST_lower_run_defers(c, c->loop->split_defer ? c->loop->con_defer_count
+                                                        : c->loop->defer_count);
             ST_ir_term_br(c->cur, c->loop->con_target, s->line, s->col);
             ST_lower_start_dead_block(c, s->line, s->col);
+        } break;
+
+        case ST_ST_EXPANSION: {
+            ST_ir_block_t *exp_end = ST_ir_block_new(c->fn, "exp_end");
+            u32 mark = c->defers.count;
+            ST_lower_exp_t ex = {exp_end, mark, c->exp};
+            c->exp = &ex;
+            ST_forrange(0, s->block.count) ST_lower_stmt(c, s->block.items[i]);
+            c->exp = ex.parent;
+            if (!ST_ir_block_is_terminated(c->cur)) {
+                ST_lower_run_defers(c, mark);
+                ST_ir_term_br(c->cur, exp_end, s->line, s->col);
+            }
+            c->defers.count = mark;
+            ST_ir_block_seal(exp_end);
+            c->cur = exp_end;
+            if (exp_end->preds.count == 0)
+                ST_ir_term_unreachable(exp_end, s->line, s->col);
+        } break;
+
+        case ST_ST_SPLICE: {
+            ST_lower_exp_t *ex = c->exp;
+            if (!ex) {
+                ST_diag_error(&c->diag, s->line, s->col, "internal: body(..) outside of a for_expansion");
+                break;
+            }
+            ST_ir_block_t *splice_end = ST_ir_block_new(c->fn, "splice_end");
+            u32 mark = c->defers.count;
+            ST_lower_loop_t loop = {ex->end, splice_end, ex->defer_count, c->loop, mark, 1};
+            c->loop = &loop;
+            c->exp = ex->parent;
+            ST_forrange(0, s->block.count) ST_lower_stmt(c, s->block.items[i]);
+            c->exp = ex;
+            c->loop = loop.parent;
+            if (!ST_ir_block_is_terminated(c->cur)) {
+                ST_lower_run_defers(c, mark);
+                ST_ir_term_br(c->cur, splice_end, s->line, s->col);
+            }
+            c->defers.count = mark;
+            ST_ir_block_seal(splice_end);
+            c->cur = splice_end;
         } break;
 
         case ST_ST_BLOCK:

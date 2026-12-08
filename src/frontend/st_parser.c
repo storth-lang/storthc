@@ -268,6 +268,15 @@ static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub);
 static ST_decl_t *ST_parse_method_decl(ST_parser_t *p, b8 is_pub);
 static b8 ST_parse_generic_list(ST_parser_t *p, ST_strings_t *out);
 static b8 ST_parse_fn_sig(ST_parser_t *p, ST_fn_sig_t *sig, b8 is_extern);
+
+static void ST_te_own_closure(ST_tyexpr_t *te) {
+    if (!te || te->kind != ST_TE_FN || te->fn_is_closure)
+        return;
+    if (te->fn_is_variadic || te->fn_is_noreturn || te->fn_rets.count > 1)
+        return;
+    te->fn_is_closure = 1;
+    te->fn_closure_ref = 0;
+}
 static void ST_collect_generic_te(ST_parser_t *p, ST_tyexpr_t *te, ST_strings_t *out);
 static void ST_witness_rewrite_self(ST_arena_t *a, ST_tyexpr_t *te, ST_tyexpr_t *self_te);
 
@@ -312,24 +321,9 @@ static ST_tyexpr_t *ST_parse_type(ST_parser_t *p) {
         te->inner = ST_parse_type(p);
         return te->inner ? te : NULL;
     }
-    // 'closure(..) -> R' / 'closure&(..) -> R': a storable closure (owning or borrowing), see DOCS.
-    b8 is_closure_ty = 0, closure_ref_ty = 0;
-    if (ST_tok_is_ident(t) && ST_string_eq_cstr(t->text, "closure") &&
-        (ST_tok_is_symbol(ST_peek2(p), "(") ||
-         (ST_tok_is_symbol(ST_peek2(p), "&") && ST_tok_is_symbol(ST_tok_at(p, p->pos + 2), "(")))) {
-        is_closure_ty = 1;
+    if (ST_tok_is_kw(t, ST_kfn)) {
         p->pos++;
-        if (ST_at_symbol(p, "&")) {
-            closure_ref_ty = 1;
-            p->pos++;
-        }
-    }
-    if (is_closure_ty || ST_tok_is_kw(t, ST_kfn)) {
-        if (!is_closure_ty)
-            p->pos++;
         ST_tyexpr_t *te = ST_tyexpr_new(p->arena, ST_TE_FN, t->line, t->col);
-        te->fn_is_closure = is_closure_ty;
-        te->fn_closure_ref = closure_ref_ty;
         if (!ST_expect_sym(p, "("))
             return NULL;
         while (!ST_at_symbol(p, ")") && p->pos < p->n_tokens) {
@@ -391,6 +385,14 @@ static ST_tyexpr_t *ST_parse_type(ST_parser_t *p) {
                 te->fn_rets.count = 0;
             }
         }
+        return te;
+    }
+    if (ST_tok_is_symbol(t, "#body")) {
+        p->pos++;
+        ST_tyexpr_t *te = ST_tyexpr_new(p->arena, ST_TE_NAME, t->line, t->col);
+        te->name = ST_cstr_to_str("#body");
+        te->is_generic_param = 1;
+        te->is_body = 1;
         return te;
     }
     if (ST_tok_is_symbol(t, "$")) {
@@ -1561,6 +1563,8 @@ static ST_stmt_t *ST_parse_decl_stmt(ST_parser_t *p, ST_token_t *name_tok) {
     s->decl.te = ST_parse_type(p);
     if (!s->decl.te)
         return NULL;
+    if (!p->in_comptime_scope)
+        ST_te_own_closure(s->decl.te);
     if (ST_at_symbol(p, ":")) {
         // 'x : T : expr;'
         p->pos++;
@@ -2323,6 +2327,12 @@ static void ST_fn_params_accept_closures(ST_parser_t *p, ST_decl_t *d, ST_string
     }
 }
 
+static void ST_fn_rets_own_closures(ST_parser_t *p, ST_decl_t *d) {
+    if (p->trait_impl_depth || p->in_comptime_scope || d->fn.sig.is_comptime)
+        return;
+    ST_forrange(0, d->fn.sig.rets.count) ST_te_own_closure(d->fn.sig.rets.items[i]);
+}
+
 static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub) {
     ST_token_t *t = ST_peek(p);
     p->pos++;
@@ -2389,6 +2399,7 @@ static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub) {
     ST_forrange(0, d->fn.sig.rets.count)
         ST_collect_generic_te(p, d->fn.sig.rets.items[i], &d->fn.sig.generics);
     ST_fn_params_accept_closures(p, d, NULL);
+    ST_fn_rets_own_closures(p, d);
     if (ST_at_symbol(p, ";")) {
         p->pos++;
         d->fn.is_prototype = 1;
@@ -2446,7 +2457,7 @@ static b8 ST_parse_generic_list(ST_parser_t *p, ST_strings_t *out) {
     return ST_expect_sym(p, ")");
 }
 
-static b8 ST_parse_struct_fields(ST_parser_t *p, ST_field_specs_t *out) {
+static b8 ST_parse_struct_fields(ST_parser_t *p, ST_field_specs_t *out, b8 own_fn) {
     while (!ST_at_symbol(p, "}") && p->pos < p->n_tokens) {
         if (ST_at_symbol(p, ";")) {
             p->pos++;
@@ -2469,6 +2480,8 @@ static b8 ST_parse_struct_fields(ST_parser_t *p, ST_field_specs_t *out) {
             f.te = ST_parse_type(p);
             if (!f.te)
                 return 0;
+            if (own_fn)
+                ST_te_own_closure(f.te);
             if (!ST_expect_semi(p))
                 return 0;
         }
@@ -2535,7 +2548,9 @@ static ST_decl_t *ST_parse_struct_decl(ST_parser_t *p, ST_string_t name, u32 lin
     }
     if (!ST_expect_sym(p, "{"))
         return NULL;
-    if (!ST_parse_struct_fields(p, &d->struct_.fields))
+    b8 own_fn = d->struct_.packing == ST_PACK_DEFAULT && !d->struct_.is_union &&
+                !p->in_comptime_scope && !p->trait_impl_depth;
+    if (!ST_parse_struct_fields(p, &d->struct_.fields, own_fn))
         return NULL;
     if (!ST_expect_sym(p, "}"))
         return NULL;
@@ -2741,6 +2756,7 @@ static void ST_impl_finish(ST_parser_t *p, ST_program_t *out, ST_string_t file) 
                 ST_da_append_arena(p->arena, &d->fn.sig.generics, generics.items[i]);
         }
         ST_fn_params_accept_closures(p, d, &generics);
+        ST_fn_rets_own_closures(p, d);
         d->display_name = d->name;
         if (is_static) {
             ST_tyexpr_t *self_te = ST_tyexpr_new(p->arena, ST_TE_NAME, d->line, d->col);

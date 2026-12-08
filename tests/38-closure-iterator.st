@@ -4,7 +4,7 @@
 #import "Error";
 
 pub struct Iter {
-    next: closure() -> Option($T);
+    next: fn() -> Option($T);
 }
 
 pub fn iter(arr: [..]$T) -> Iter($T) {

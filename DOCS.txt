@@ -216,24 +216,24 @@ f := fn(x: i32) -> i32 |a: i32 = 1, b: i32 = 2| {
    return x * a * b;
 };
 `
-Nothing is captured that is not listed. A lambda with a capture list is a struct value and not a function pointer, so it can not
-be assigned to a fn pointer variable or field, but it can be passed to a template parameter, to a parameter of type closure, or to
-a function parameter written as a fn type: `f: fn(x: i32) -> i32` on a function parameter accepts a plain function, a lambda and a
-closure alike (it is read as closure&(x: i32) -> i32, so inside the function it can be called and passed on, but not stored in a fn
-field, returned as a fn or handed to a C function; use a parameter of type closure(..) for that). Generic signatures, #comptime
-functions and trait implementation methods keep a plain fn pointer.
-`closure(x: i32) -> i32` is a type you can write: it holds the function and up to 64 bytes of captured data, so it can be returned,
-stored in structs and arrays and copied. A plain fn value converts to it as well, so a parameter of that type takes either.
+Nothing is captured that is not listed. A lambda with a capture list is a struct value and not a function pointer. There is no closure
+keyword: a fn type is read as a type that holds the function and up to 64 bytes of captured data, depending on where it is written.
+A function parameter written as a fn type, `f: fn(x: i32) -> i32`, accepts a plain function, a lambda and any closure. It is a
+borrowing parameter, so inside the function it can be called and passed on, but not stored in a field, returned or handed to a C
+function. A fn type written as a struct field, a local variable type or a return type owns its captures, so it can be stored,
+returned and copied, and a plain function converts to it as well. A fn type under a pointer (*fn(..)), in an extern fn, in a #pad,
+#pack or #union struct, in a trait implementation, in a generic signature that is not part of the surrounding impl, or in #comptime
+code stays a plain function pointer.
 `src_code
-fn make_adder(k: i32) -> closure(x: i32) -> i32 {
+fn make_adder(k: i32) -> fn(x: i32) -> i32 {
    return fn(x: i32) -> i32 |k| { return x + k; };
 }
-fn twice(f: closure&(x: i32) -> i32, v: i32) -> i32 {
+fn twice(f: fn(x: i32) -> i32, v: i32) -> i32 {
    return f(f(v));
 }
 `
-A by reference capture points into the function that wrote the lambda, so it only converts to closure&(..), the borrowing form,
-and the compiler rejects returning one or storing it through a pointer, a slice or a global.
+A by reference capture points into the function that wrote the lambda, so it only converts to a fn parameter, and the compiler rejects
+returning one or storing it through a pointer, a slice or a global.
 Functions can also have default parameters. These default params can be named parameters to be modfied.
 The idea of positionally named argument is that the compiler already knows what variable is associated with
 which argument so hard locking on the argument position is stupid for that regard.
@@ -283,3 +283,39 @@ Default parameter is support for both storthc functions or C extern functions as
 fn foo(x : u32 = 20) {
    x = 20;
 }
+
+## Custom for loops
+A `for` over a range, an array, a slice or a string is built in. For any other type, `for` looks for a function called
+`for_expansion` whose first parameter matches the type being iterated and whose last parameter has the type `#body`.
+`#body` is not a real parameter. It marks the place where the loop body is pasted in, and it can only be called as a
+statement, `body(a, b)`. A function with a `#body` parameter is never compiled on its own, it is expanded inline at every `for`.
+`src_code
+fn for_expansion(it: Iterator($T), body: #body) {
+    while true {
+        r := it.next();
+        if r {
+            case Some(v) { body(v); }
+            case None { break; }
+        }
+    }
+}
+
+fn for_expansion(self: *Table($K, $V), body: #body) {
+    i : i64 = 0;
+    while i < self.entries.capacity {
+        e := &self.entries.items[i];
+        i += 1;
+        if e.hash >= 2 then body(e.key, e.value);
+    }
+}
+`
+With these in scope, `for x: it { .. }`, `for k, v: table { .. }` and `for k: table { .. }` work. The names in the loop are bound to
+the values passed to `body(..)` in the order they are written, so naming fewer values than `body` passes is fine and naming more
+is an error. `for &name: x` binds a pointer to the last value, which must then be an lvalue. `for *name: x` is not supported.
+If the first parameter is a pointer and the iterated value is not, its address is taken, so `for k, v: table` works on a table
+variable. The iterated expression is evaluated once.
+Because the body is pasted in, `return`, `defer` and `continue` behave as written in the loop. `break` leaves the whole
+expansion, not only the loop inside it, and `continue` jumps to the end of that `body(..)` call, so the expansion carries on
+with its next step. Make sure the expansion advances its own state before calling `body`, as the example above does with `i += 1`.
+Local names declared by the expansion are renamed per use, so they never clash with names in the loop body, and `$T` inside an
+expansion means the expansion's own type, not the caller's. Labels, lambdas and `goto` inside an expansion are not supported.

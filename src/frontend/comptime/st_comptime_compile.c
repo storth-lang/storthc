@@ -103,6 +103,8 @@ static b8 ST_ct_stmt_has_asm(ST_stmt_t *s) {
             return 0;
         }
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
             return ST_ct_stmts_have_asm(&s->block);
         case ST_ST_DEFER:
             return ST_ct_stmt_has_asm(s->defer_stmt);
@@ -225,6 +227,8 @@ static b8 ST_ct_stmt_takes_addr(ST_stmt_t *s, ST_string_t name) {
             return 0;
         }
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
             return ST_ct_stmts_take_addr(&s->block, 0, name);
         case ST_ST_DEFER:
             return ST_ct_stmt_takes_addr(s->defer_stmt, name);
@@ -2094,6 +2098,8 @@ static ST_stmts_t *ST_ct_find_label_in_stmt(ST_stmt_t *s, ST_string_t name, u32 
         case ST_ST_FOR_ARRAY:
             return ST_ct_find_label_block(&s->for_array.body, name, depth + 1);
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
             return ST_ct_find_label_block(&s->block, name, depth + 1);
         default:
             return NULL;
@@ -2882,6 +2888,10 @@ static void ST_ct_compile_stmt(ST_ct_compiler_t *cc, ST_stmt_t *s) {
         }
 
         case ST_ST_BLOCK:
+
+        case ST_ST_EXPANSION:
+
+        case ST_ST_SPLICE:
             ST_ct_compile_scoped(cc, &s->block);
             return;
 

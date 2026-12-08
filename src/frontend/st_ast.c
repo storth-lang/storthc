@@ -495,6 +495,8 @@ void ST_dump_stmt(FILE *out, ST_stmt_t *s, u32 depth) {
             ST_dump_expr(out, s->ret.values.items[i], depth + 1);
         break;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
         fprintf(out, "block\n");
         ST_dump_body(out, &s->block, depth + 1);
         break;

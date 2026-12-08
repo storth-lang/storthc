@@ -65,6 +65,7 @@ struct ST_tyexpr_t {
     b8 fn_is_closure;
     b8 fn_closure_ref;
     b8 is_generic_param;
+    b8 is_body;
     b8 is_negeated_constraint;
     ST_tyexprs_t generic_constraints; // '$T(A | B)'
     ST_row_fields_t row_fields;
@@ -229,6 +230,8 @@ typedef enum {
     ST_ST_FOR_ARRAY,
     ST_ST_RETURN,
     ST_ST_BLOCK,
+    ST_ST_EXPANSION,
+    ST_ST_SPLICE,
     ST_ST_DEFER,
     ST_ST_BREAK,
     ST_ST_CONTINUE,

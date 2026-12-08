@@ -1483,12 +1483,25 @@ static ST_tyexpr_t *ST_clone_tyexpr(ST_arena_t *a, ST_tyexpr_t *te) {
     return n;
 }
 
+static ST_ht_t *ST_clone_ren = NULL;
+
+static ST_string_t ST_ren_name(ST_string_t n) {
+    if (!ST_clone_ren || !n.len)
+        return n;
+    ST_ht_generic_t r = ST_ht_get(ST_clone_ren, ST_name_key(n));
+    if (!r.tag)
+        return n;
+    return (ST_string_t){.data = (u8 *)r.tag, .len = r.size};
+}
+
 static ST_expr_t *ST_clone_expr(ST_arena_t *a, ST_expr_t *e) {
     if (!e)
         return NULL;
     ST_expr_t *n = ST_expr_new(a, e->kind, e->line, e->col);
     *n = *e;
     n->ty = NULL;
+    if (e->kind == ST_EX_IDENT)
+        n->name = ST_ren_name(e->name);
     switch(e->kind) {
         case ST_EX_INT:
         case ST_EX_FLOAT:
@@ -1613,7 +1626,7 @@ static ST_stmt_t *ST_clone_stmt(ST_arena_t *a, ST_stmt_t *s) {
         break;
 
         case ST_ST_DECL:
-        n->decl.name = s->decl.name;
+        n->decl.name = ST_ren_name(s->decl.name);
         n->decl.te = ST_clone_tyexpr(a, s->decl.te);
         n->decl.init = ST_clone_expr(a, s->decl.init);
         n->decl.is_static = s->decl.is_static;
@@ -1629,7 +1642,7 @@ static ST_stmt_t *ST_clone_stmt(ST_arena_t *a, ST_stmt_t *s) {
         n->multi.n_names = s->multi.n_names;
         n->multi.names =
             s->multi.n_names ? ST_arena_push(a, sizeof(*n->multi.names) * s->multi.n_names) : NULL;
-        ST_forrange(0, s->multi.n_names) n->multi.names[i] = s->multi.names[i];
+        ST_forrange(0, s->multi.n_names) n->multi.names[i] = ST_ren_name(s->multi.names[i]);
         n->multi.declare = s->multi.declare;
         n->multi.values = (ST_exprs_t){0};
         ST_forrange(0, s->multi.values.count)
@@ -1663,7 +1676,7 @@ static ST_stmt_t *ST_clone_stmt(ST_arena_t *a, ST_stmt_t *s) {
         break;
 
         case ST_ST_FOR_RANGE:
-        n->for_range.iter = s->for_range.iter;
+        n->for_range.iter = ST_ren_name(s->for_range.iter);
         n->for_range.lo = ST_clone_expr(a, s->for_range.lo);
         n->for_range.hi = ST_clone_expr(a, s->for_range.hi);
         n->for_range.iter_te = ST_clone_tyexpr(a, s->for_range.iter_te);
@@ -1672,7 +1685,8 @@ static ST_stmt_t *ST_clone_stmt(ST_arena_t *a, ST_stmt_t *s) {
         break;
 
         case ST_ST_FOR_ARRAY:
-        n->for_array.iter = s->for_array.iter;
+        n->for_array.iter = ST_ren_name(s->for_array.iter);
+        n->for_array.spec_iter = ST_ren_name(s->for_array.spec_iter);
         n->for_array.target = ST_clone_expr(a, s->for_array.target);
         n->for_array.body = ST_clone_body(a, &s->for_array.body);
         break;
@@ -1685,6 +1699,10 @@ static ST_stmt_t *ST_clone_stmt(ST_arena_t *a, ST_stmt_t *s) {
         break;
 
         case ST_ST_BLOCK:
+
+        case ST_ST_EXPANSION:
+
+        case ST_ST_SPLICE:
         n->block = ST_clone_body(a, &s->block);
         break;
 
@@ -2999,6 +3017,8 @@ static void ST_lam_rw_stmt(ST_lam_rw_t *c, ST_stmt_t *s) {
         ST_forrange(0, s->ret.values.count) ST_lam_rw_expr(c, s->ret.values.items[i]);
         return;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
         case ST_ST_COMPTIME_BLOCK:
         ST_lam_rw_stmts(c, &s->block);
         return;
@@ -8187,6 +8207,8 @@ static void ST_ast_substitute_stmt(ST_sema_t *se, ST_stmt_t *s, ST_string_t targ
             ST_ast_substitute_expr(se, s->ret.values.items[i], target, replacement);
         return;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
         ST_forrange(0, s->block.count)
             ST_ast_substitute_stmt(se, s->block.items[i], target, replacement);
         return;
@@ -8610,6 +8632,359 @@ static b8 ST_prepare_union_switch(ST_sema_t *se, ST_stmt_t *s, ST_ty_t **ctp) {
     return 0;
 }
 
+static i32 ST_decl_body_param(ST_decl_t *d) {
+    if (!d || d->kind != ST_DE_FN)
+        return -1;
+    ST_forrange(0, d->fn.sig.params.count) {
+        ST_tyexpr_t *te = d->fn.sig.params.items[i].te;
+        if (te && te->is_body)
+            return (i32)i;
+    }
+    return -1;
+}
+
+static void ST_exp_collect(ST_arena_t *a, ST_stmts_t *body, ST_strings_t *out);
+
+static void ST_exp_collect_stmt(ST_arena_t *a, ST_stmt_t *s, ST_strings_t *out) {
+    if (!s)
+        return;
+    switch (s->kind) {
+        case ST_ST_DECL:
+        if (s->decl.name.len && !ST_string_eq_cstr(s->decl.name, "_")) {
+            b8 dup = 0;
+            ST_forrange(0, out->count) if (ST_string_eq(out->items[i], s->decl.name)) dup = 1;
+            if (!dup)
+                ST_da_append_arena(a, out, s->decl.name);
+        }
+        break;
+        case ST_ST_MULTI_BIND:
+        if (s->multi.declare) {
+            ST_forrange(0, s->multi.n_names) {
+                ST_string_t n = s->multi.names[i];
+                b8 dup = !n.len || ST_string_eq_cstr(n, "_");
+                for (u32 k = 0; k < out->count && !dup; k++)
+                    if (ST_string_eq(out->items[k], n))
+                        dup = 1;
+                if (!dup)
+                    ST_da_append_arena(a, out, n);
+            }
+        }
+        break;
+        case ST_ST_IF:
+        ST_exp_collect(a, &s->if_.then_body, out);
+        ST_exp_collect_stmt(a, s->if_.else_stmt, out);
+        break;
+        case ST_ST_SWITCH:
+        ST_forrange(0, s->switch_.cases.count) {
+            ST_case_t *c = &s->switch_.cases.items[i];
+            for (u32 k = 0; k < c->values.count; k++) {
+                ST_expr_t *v = c->values.items[k];
+                if (v && v->kind == ST_EX_CALL) {
+                    for (u32 j = 0; j < v->call.args.count; j++) {
+                        ST_expr_t *av = v->call.args.items[j].value;
+                        if (av && av->kind == ST_EX_IDENT && !ST_string_eq_cstr(av->name, "_")) {
+                            b8 dup = 0;
+                            for (u32 q = 0; q < out->count; q++)
+                                if (ST_string_eq(out->items[q], av->name))
+                                    dup = 1;
+                            if (!dup)
+                                ST_da_append_arena(a, out, av->name);
+                        }
+                    }
+                }
+            }
+            ST_exp_collect(a, &c->body, out);
+        }
+        break;
+        case ST_ST_WHILE:
+        ST_exp_collect(a, &s->while_.body, out);
+        break;
+        case ST_ST_FOR_RANGE: {
+            b8 dup = 0;
+            ST_forrange(0, out->count) if (ST_string_eq(out->items[i], s->for_range.iter)) dup = 1;
+            if (!dup)
+                ST_da_append_arena(a, out, s->for_range.iter);
+            ST_exp_collect(a, &s->for_range.body, out);
+        } break;
+        case ST_ST_FOR_ARRAY: {
+            ST_string_t ns[2] = {s->for_array.iter, s->for_array.spec_iter};
+            for (u32 k = 0; k < 2; k++) {
+                if (!ns[k].len)
+                    continue;
+                b8 dup = 0;
+                ST_forrange(0, out->count) if (ST_string_eq(out->items[i], ns[k])) dup = 1;
+                if (!dup)
+                    ST_da_append_arena(a, out, ns[k]);
+            }
+            ST_exp_collect(a, &s->for_array.body, out);
+        } break;
+        case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
+        ST_exp_collect(a, &s->block, out);
+        break;
+        case ST_ST_DEFER:
+        ST_exp_collect_stmt(a, s->defer_stmt, out);
+        break;
+        default:
+        break;
+    }
+}
+
+static void ST_exp_collect(ST_arena_t *a, ST_stmts_t *body, ST_strings_t *out) {
+    ST_forrange(0, body->count) ST_exp_collect_stmt(a, body->items[i], out);
+}
+
+typedef struct {
+    ST_sema_t *se;
+    ST_stmt_t *for_s;
+    ST_stmts_t user_body;
+    ST_string_t body_name;
+    ST_string_t names[2];
+    u32 n_names;
+    b8 ref_last;
+    b8 failed;
+    u32 n_splices;
+} ST_exp_splice_t;
+
+static void ST_exp_splice_stmts(ST_exp_splice_t *x, ST_stmts_t *body);
+
+static void ST_exp_splice_stmt(ST_exp_splice_t *x, ST_stmt_t *s) {
+    if (!s)
+        return;
+    ST_sema_t *se = x->se;
+    switch (s->kind) {
+        case ST_ST_EXPR: {
+            ST_expr_t *e = s->expr;
+            if (!e || e->kind != ST_EX_CALL || e->call.callee->kind != ST_EX_IDENT ||
+                !ST_string_eq(e->call.callee->name, x->body_name))
+                break;
+            ST_stmts_t nb = {0};
+            for (u32 k = 0; k < x->n_names; k++) {
+                if (k >= e->call.args.count) {
+                    ST_diag_error(&se->diag, x->for_s->line, x->for_s->col,
+                                  "this 'for' names %u values, but the for_expansion only passes "
+                                  "%u to body(..)",
+                                  x->n_names, e->call.args.count);
+                    x->failed = 1;
+                    return;
+                }
+                if (ST_string_eq_cstr(x->names[k], "_"))
+                    continue;
+                ST_expr_t *init = e->call.args.items[k].value;
+                if (x->ref_last && k == x->n_names - 1) {
+                    ST_expr_t *u = ST_expr_new(se->arena, ST_EX_UNARY, init->line, init->col);
+                    u->unary.op = ST_cstr_to_str("&");
+                    u->unary.operand = init;
+                    init = u;
+                }
+                ST_stmt_t *d = ST_stmt_new(se->arena, ST_ST_DECL, x->for_s->line, x->for_s->col);
+                d->decl.name = x->names[k];
+                d->decl.init = init;
+                ST_da_append_arena(se->arena, &nb, d);
+            }
+            ST_stmts_t ub = ST_clone_body(se->arena, &x->user_body);
+            ST_forrange(0, ub.count) ST_da_append_arena(se->arena, &nb, ub.items[i]);
+            u32 line = s->line, col = s->col;
+            s->kind = ST_ST_SPLICE;
+            s->line = line;
+            s->col = col;
+            s->block = nb;
+            x->n_splices++;
+        } break;
+        case ST_ST_IF:
+        ST_exp_splice_stmts(x, &s->if_.then_body);
+        ST_exp_splice_stmt(x, s->if_.else_stmt);
+        break;
+        case ST_ST_SWITCH:
+        ST_forrange(0, s->switch_.cases.count) ST_exp_splice_stmts(x, &s->switch_.cases.items[i].body);
+        break;
+        case ST_ST_WHILE:
+        ST_exp_splice_stmts(x, &s->while_.body);
+        break;
+        case ST_ST_FOR_RANGE:
+        ST_exp_splice_stmts(x, &s->for_range.body);
+        break;
+        case ST_ST_FOR_ARRAY:
+        ST_exp_splice_stmts(x, &s->for_array.body);
+        break;
+        case ST_ST_BLOCK:
+        ST_exp_splice_stmts(x, &s->block);
+        break;
+        default:
+        break;
+    }
+}
+
+static void ST_exp_splice_stmts(ST_exp_splice_t *x, ST_stmts_t *body) {
+    ST_forrange(0, body->count) ST_exp_splice_stmt(x, body->items[i]);
+}
+
+static b8 ST_try_expand_for(ST_sema_t *se, ST_stmt_t *s, ST_ty_t *tt) {
+    ST_expr_t *target = s->for_array.target;
+    ST_decl_t *tm = NULL;
+    ST_ht_t bindings;
+    b8 take_addr = 0;
+
+    ST_forrange(0, se->expansions.count) {
+        ST_decl_t *cand = se->expansions.items[i];
+        if (ST_decl_body_param(cand) != 1 || cand->fn.sig.params.count != 2)
+            continue;
+        ST_tyexpr_t *pte = cand->fn.sig.params.items[0].te;
+        if (!pte)
+            continue;
+        ST_ty_t *at = tt;
+        b8 addr = 0;
+        if (pte->kind == ST_TE_PTR && tt->kind != ST_TY_PTR) {
+            ST_complete_ty(se, tt);
+            at = ST_ty_ptr(&se->tys, tt);
+            addr = 1;
+        }
+        ST_ht_t b;
+        ST_ht_init(se->arena, &b, 8);
+        ST_ht_t *save_b = se->generic_bindings;
+        b8 save_stamp = se->stamp_tyexprs;
+        ST_ty_t *pty = NULL;
+        ST_tyexpr_t *pc = ST_clone_tyexpr(se->arena, pte);
+        ST_unify_tyexpr(se, pc, at, &b, target->line, target->col);
+        se->generic_bindings = &b;
+        se->stamp_tyexprs = 0;
+        pty = ST_resolve_tyexpr(se, pc);
+        se->generic_bindings = save_b;
+        se->stamp_tyexprs = save_stamp;
+        if (!pty || !(pty == at || ST_ty_equal(pty, at)))
+            continue;
+        b8 all_bound = 1;
+        ST_forrange(0, cand->fn.sig.generics.count) {
+            ST_string_t g = cand->fn.sig.generics.items[i];
+            if (ST_string_eq_cstr(g, "#body"))
+                continue;
+            ST_ht_generic_t k = {.tag = g.data, .size = g.len};
+            if (!ST_ht_get(&b, k).tag)
+                all_bound = 0;
+        }
+        if (!all_bound)
+            continue;
+        tm = cand;
+        bindings = b;
+        take_addr = addr;
+        break;
+    }
+    if (!tm)
+        return 0;
+
+    u32 id = se->n_expansions++;
+    ST_string_t subj = tm->fn.sig.params.items[0].name;
+    ST_string_t body_name = tm->fn.sig.params.items[1].name;
+
+    ST_strings_t names = {0};
+    ST_da_append_arena(se->arena, &names, subj);
+    ST_exp_collect(se->arena, &tm->fn.body, &names);
+
+    ST_ht_t ren;
+    ST_ht_init(se->arena, &ren, 16);
+    ST_forrange(0, names.count) {
+        ST_string_t n = names.items[i];
+        char buf[256];
+        int len = snprintf(buf, sizeof(buf), ST_sv_fmt "$fe%u", ST_sv_args(n), id);
+        u8 *nb = ST_arena_push(se->arena, (u32)len);
+        memcpy(nb, buf, (u32)len);
+        ST_ht_generic_t *hk = ST_arena_push(se->arena, sizeof(*hk));
+        hk->tag = n.data;
+        hk->size = n.len;
+        ST_ht_set(&ren, hk, (ST_ht_generic_t){.tag = nb, .size = (u32)len});
+    }
+
+    ST_clone_ren = &ren;
+    ST_stmts_t exp_body = ST_clone_body(se->arena, &tm->fn.body);
+    ST_string_t subj_new = ST_ren_name(subj);
+    ST_clone_ren = NULL;
+
+    ST_exp_splice_t x = {0};
+    x.se = se;
+    x.for_s = s;
+    x.user_body = s->for_array.body;
+    x.body_name = body_name;
+    if (s->for_array.spec_iter.len) {
+        x.names[0] = s->for_array.spec_iter;
+        x.names[1] = s->for_array.iter;
+        x.n_names = 2;
+    } else {
+        x.names[0] = s->for_array.iter;
+        x.n_names = 1;
+    }
+    x.ref_last = s->for_array.ref_iter;
+    ST_exp_splice_stmts(&x, &exp_body);
+    if (x.failed)
+        return 1;
+
+    ST_expr_t *init = ST_clone_expr(se->arena, target);
+    if (take_addr) {
+        ST_expr_t *u = ST_expr_new(se->arena, ST_EX_UNARY, init->line, init->col);
+        u->unary.op = ST_cstr_to_str("&");
+        u->unary.operand = init;
+        init = u;
+    }
+    ST_stmt_t *subj_decl = ST_stmt_new(se->arena, ST_ST_DECL, s->line, s->col);
+    subj_decl->decl.name = subj_new;
+    subj_decl->decl.init = init;
+
+    ST_stmts_t all = {0};
+    ST_da_append_arena(se->arena, &all, subj_decl);
+    ST_forrange(0, exp_body.count) ST_da_append_arena(se->arena, &all, exp_body.items[i]);
+    u32 line = s->line, col = s->col;
+    s->kind = ST_ST_EXPANSION;
+    s->line = line;
+    s->col = col;
+    s->block = all;
+
+    ST_exp_ctx_t ctx = {
+        .outer_bindings = se->generic_bindings,
+        .outer_stamp = se->stamp_tyexprs,
+        .user_file = se->diag.file,
+        .parent = se->exp_ctx,
+    };
+    ST_ht_t *pb = ST_arena_push_zeroed(se->arena, sizeof(*pb));
+    *pb = bindings;
+    se->exp_ctx = &ctx;
+    se->generic_bindings = pb;
+    se->stamp_tyexprs = 1;
+    ST_string_t save_file, save_src;
+    ST_diag_switch_file(se, tm->file, &save_file, &save_src);
+    ST_scope_push(se);
+    ST_prescan_nested_fns(se, &s->block);
+    ST_forrange(0, s->block.count) ST_check_stmt(se, s->block.items[i]);
+    ST_scope_pop(se);
+    ST_diag_restore_file(se, save_file, save_src);
+    se->generic_bindings = ctx.outer_bindings;
+    se->stamp_tyexprs = ctx.outer_stamp;
+    se->exp_ctx = ctx.parent;
+    return 1;
+}
+
+static void ST_check_splice(ST_sema_t *se, ST_stmt_t *s) {
+    ST_exp_ctx_t *ctx = se->exp_ctx;
+    ST_ht_t *save_b = se->generic_bindings;
+    b8 save_stamp = se->stamp_tyexprs;
+    ST_string_t save_file = {0}, save_src = {0};
+    if (ctx) {
+        se->generic_bindings = ctx->outer_bindings;
+        se->stamp_tyexprs = ctx->outer_stamp;
+        se->exp_ctx = ctx->parent;
+        ST_diag_switch_file(se, ctx->user_file, &save_file, &save_src);
+    }
+    ST_scope_push(se);
+    ST_prescan_nested_fns(se, &s->block);
+    ST_forrange(0, s->block.count) ST_check_stmt(se, s->block.items[i]);
+    ST_scope_pop(se);
+    if (ctx) {
+        ST_diag_restore_file(se, save_file, save_src);
+        se->generic_bindings = save_b;
+        se->stamp_tyexprs = save_stamp;
+        se->exp_ctx = ctx;
+    }
+}
+
 static void ST_check_stmt(ST_sema_t *se, ST_stmt_t *s) {
     if (!s)
         return;
@@ -8836,6 +9211,16 @@ static void ST_check_stmt(ST_sema_t *se, ST_stmt_t *s) {
             }
             ST_ty_t *tt = ST_type_expr(se, s->for_array.target);
             ST_ty_t *iter = NULL;
+            if (tt && tt->kind != ST_TY_ARRAY && tt->kind != ST_TY_DYN_ARRAY &&
+                tt->kind != ST_TY_SLICE && tt->kind != ST_TY_STRING) {
+                if (s->for_array.deref_iter) {
+                    ST_diag_error(&se->diag, s->for_array.target->line, s->for_array.target->col,
+                                  "'for *name : ...' is not supported with a for_expansion");
+                    break;
+                }
+                if (ST_try_expand_for(se, s, tt))
+                    break;
+            }
             if (tt) {
                 if (tt->kind == ST_TY_ARRAY || tt->kind == ST_TY_DYN_ARRAY ||
                     tt->kind == ST_TY_SLICE)
@@ -8844,7 +9229,9 @@ static void ST_check_stmt(ST_sema_t *se, ST_stmt_t *s) {
                     iter = se->tys.prim[ST_tchar];
                 else
                     ST_diag_error(&se->diag, s->for_array.target->line, s->for_array.target->col,
-                                  "cannot iterate a value of type '%s'", ST_tstr(se, tt));
+                                  "cannot iterate a value of type '%s'; define a matching "
+                                  "'fn for_expansion(x: ..., body: #body)' to make it iterable",
+                                  ST_tstr(se, tt));
                 if (iter && s->for_array.ref_iter) {
                     if (tt->kind == ST_TY_STRING) {
                         ST_diag_error(&se->diag, s->for_array.target->line,
@@ -8882,7 +9269,11 @@ static void ST_check_stmt(ST_sema_t *se, ST_stmt_t *s) {
         ST_check_return(se, s);
         break;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
         ST_check_body(se, &s->block);
+        break;
+        case ST_ST_SPLICE:
+        ST_check_splice(se, s);
         break;
         case ST_ST_DEFER:
         ST_check_stmt(se, s->defer_stmt);
@@ -8950,6 +9341,8 @@ static void ST_collect_labels(ST_sema_t *se, ST_ht_t *labels, ST_stmts_t *body) 
             ST_collect_labels(se, labels, &s->for_array.body);
             break;
             case ST_ST_BLOCK:
+            case ST_ST_EXPANSION:
+            case ST_ST_SPLICE:
             ST_collect_labels(se, labels, &s->block);
             break;
             case ST_ST_DEFER: {
@@ -9050,6 +9443,8 @@ static void ST_check_infinite_goto_loops(ST_sema_t *se, ST_stmts_t *body) {
             ST_check_infinite_goto_loops(se, &s->for_array.body);
             break;
             case ST_ST_BLOCK:
+            case ST_ST_EXPANSION:
+            case ST_ST_SPLICE:
             ST_check_infinite_goto_loops(se, &s->block);
             break;
             case ST_ST_DEFER: {
@@ -9128,6 +9523,8 @@ static void ST_sema_collect(ST_sema_t *se, ST_program_t *prog) {
                 ST_sym_insert(se, &se->templates, tsym);
             if (is_generic_fn) {
                 ST_overload_register(se, d->name, tsym);
+                if (ST_decl_body_param(d) >= 0)
+                    ST_da_append_arena(se->arena, &se->expansions, d);
                 ST_diag_restore_file(se, save_diag_file, save_diag_src);
                 continue;
             }
@@ -9910,6 +10307,8 @@ static void ST_default_stmt(ST_sema_t *se, ST_stmt_t *s) {
         ST_default_exprs(se, &s->ret.values);
         break;
         case ST_ST_BLOCK:
+        case ST_ST_EXPANSION:
+        case ST_ST_SPLICE:
         ST_default_body(se, &s->block);
         break;
         case ST_ST_COMPTIME_BLOCK:
