@@ -279,3 +279,367 @@ If object file already exists it should not rebuild in windows in linux this is 
 - [ ] Audit raw malloc/calloc/realloc for NULL checks
 - [ ] Optimizer passes: dominators, GVN, LICM, strength reduction, inlining, jump threading
 - [ ] Windows plan
+
+# storthc stdlib todo
+
+Signatures are sketches. Adapt them to the bare-generic and `impl` style.
+
+## Build order
+
+- [ ] Phase 1: Mem, Array, String, String_Builder, Hash_Table and Map, Option and Result
+- [ ] Phase 2: Io, Fs, Path, Process, Time, platform layer
+- [ ] Phase 3: Bytes, Sort, Math, Test
+- [ ] Phase 4: Compiler, then Thread, Async, Net
+
+## 1. Mem
+
+- [ ] Allocator trait (allocate, reallocate, free)
+- [ ] Arena
+- [ ] Temp allocator
+- [ ] Page allocator (mmap and VirtualAlloc)
+- [ ] General heap allocator
+- [ ] Flat_Pool
+- [ ] Mem utils
+
+```
+trait Allocator { allocate, reallocate, free }
+struct Arena
+fn arena_init(a: *Arena, backing: Allocator, block_size: s64)
+fn arena_alloc(a: *Arena, size: s64, align: s64) -> *void
+fn arena_mark(a: *Arena) -> s64
+fn arena_release(a: *Arena, mark: s64)
+fn arena_reset(a: *Arena)
+fn arena_deinit(a: *Arena)
+fn temp_alloc(size: s64) -> *void
+fn temp_reset()
+fn mem_copy(dst: *void, src: *void, n: s64)
+fn mem_move(dst: *void, src: *void, n: s64)
+fn mem_set(dst: *void, v: u8, n: s64)
+fn mem_zero(dst: *void, n: s64)
+fn mem_eq(a: *void, b: *void, n: s64) -> bool
+fn align_forward(v: s64, align: s64) -> s64
+```
+
+## 2. Array and slice helpers
+
+- [ ] Dynamic array helpers
+- [ ] Slice helpers
+
+```
+fn array_add(a: *[..]$T, v: T)
+fn array_add_n(a: *[..]$T, vs: []T)
+fn array_reserve(a: *[..]$T, n: s64)
+fn array_resize(a: *[..]$T, n: s64)
+fn array_pop(a: *[..]$T) -> Option
+fn array_insert(a: *[..]$T, i: s64, v: T)
+fn array_remove_ordered(a: *[..]$T, i: s64)
+fn array_remove_unordered(a: *[..]$T, i: s64)
+fn array_find(a: []$T, v: T) -> Option
+fn array_contains(a: []$T, v: T) -> bool
+fn array_copy(a: []$T) -> [..]T
+fn array_reset(a: *[..]$T)
+fn array_free(a: *[..]$T)
+fn slice_eq(a: []$T, b: []T) -> bool
+fn slice_copy(dst: []$T, src: []T)
+fn slice_reverse(a: []$T)
+```
+
+## 3. String and String_Builder
+
+- [ ] String utils
+- [ ] UTF-8 encode and decode
+- [ ] String_Builder (sb_format shares the formatter used by log_error, one formatting path)
+
+```
+fn str_eq(a: string, b: string) -> bool
+fn str_starts_with(s: string, p: string) -> bool
+fn str_ends_with(s: string, p: string) -> bool
+fn str_find(s: string, needle: string) -> Option
+fn str_find_last(s: string, needle: string) -> Option
+fn str_split(s: string, sep: string) -> [..]string
+fn str_join(parts: []string, sep: string) -> string
+fn str_trim(s: string) -> string
+fn str_dup(s: string, a: Allocator) -> string
+fn str_concat(a: string, b: string) -> string
+fn str_to_upper(s: string) -> string
+fn str_to_lower(s: string) -> string
+fn str_to_cstring(s: string) -> *u8
+fn str_from_cstring(c: *u8) -> string
+fn parse_int(s: string) -> Option
+fn parse_float(s: string) -> Option
+fn utf8_decode(s: string, i: s64) -> (u32, s64)
+fn utf8_encode(cp: u32, out: *u8) -> s64
+
+struct String_Builder
+fn sb_init(sb: *String_Builder, a: Allocator)
+fn sb_append(sb: *String_Builder, s: string)
+fn sb_append_char(sb: *String_Builder, c: u8)
+fn sb_append_int(sb: *String_Builder, v: s64)
+fn sb_append_float(sb: *String_Builder, v: f64)
+fn sb_format(sb: *String_Builder, fmt: string, args: ...)
+fn sb_to_string(sb: *String_Builder) -> string
+fn sb_reset(sb: *String_Builder)
+fn sb_free(sb: *String_Builder)
+```
+
+## 4. Map, Set and hashing
+
+Hash_Table already exists, so Map is a thin typed layer over it, not a second implementation. If the Functor test (map.st) still defines its own Map, name the hash one Hash_Map to avoid the clash.
+
+- [ ] Hashable trait and hash functions
+- [ ] Map over Hash_Table
+- [ ] Iteration via an `#expand` iterator (`for k, v: map { }`)
+- [ ] Set
+- [ ] Intern_Table (string to stable id, for compiler identifiers)
+- [ ] Ordered_Map (insertion order, stable codegen and diagnostics)
+
+```
+trait Hashable { hash, eq }
+fn hash_bytes(p: *void, n: s64) -> u64
+fn hash_string(s: string) -> u64
+fn hash_int(v: u64) -> u64
+
+fn map_init(m: *Map, a: Allocator)
+fn map_reserve(m: *Map, n: s64)
+fn map_put(m: *Map, k: $K, v: $V) -> bool
+fn map_get(m: *Map, k: $K) -> Option
+fn map_get_ptr(m: *Map, k: $K) -> Option
+fn map_contains(m: *Map, k: $K) -> bool
+fn map_remove(m: *Map, k: $K) -> bool
+fn map_count(m: *Map) -> s64
+fn map_clear(m: *Map)
+fn map_deinit(m: *Map)
+```
+
+## 5. Option and Result
+
+- [ ] Option helpers
+- [ ] Result($T, $E) using the Error module for E
+
+```
+fn unwrap(o: Option) -> $T
+fn unwrap_or(o: Option, d: $T) -> T
+fn unwrap_or_else(o: Option, f: *fn() -> $T) -> T
+fn is_some(o: Option) -> bool
+fn is_none(o: Option) -> bool
+fn map(o: Option, f: *fn($A) -> $B) -> Option
+fn and_then(o: Option, f: *fn($A) -> Option) -> Option
+fn ok_or(o: Option, e: $E) -> Result
+fn try_unwrap(r: Result) -> $T
+```
+
+## 6. Io and Log
+
+- [ ] Writer and Reader traits
+- [ ] stdout, stderr, stdin
+- [ ] print and println with `{}` interpolation over `any`
+- [ ] log_error, log_warn, log_info
+- [ ] panic and todo with Location
+
+```
+trait Writer { write }
+trait Reader { read }
+fn stdout() -> Writer
+fn stderr() -> Writer
+fn stdin() -> Reader
+fn print(fmt: string, args: ...)
+fn println(fmt: string, args: ...)
+fn log_error(fmt: string, args: ...)
+fn log_warn(fmt: string, args: ...)
+fn log_info(fmt: string, args: ...)
+fn panic(msg: string, loc: Location)
+fn todo(msg: string, loc: Location)
+fn write_any(w: Writer, v: any)
+```
+
+## 7. Fs and Path
+
+- [ ] File read and write helpers
+- [ ] File handle API (Open_Mode as an enum_flag, so `.Read | .Write`)
+- [ ] Directory API
+- [ ] glob
+- [ ] Path helpers
+- [ ] fs.read and fs.write calling the witness's own `open`
+
+```
+fn read_entire_file(path: string, a: Allocator) -> Option
+fn write_entire_file(path: string, data: []u8) -> bool
+fn file_open(path: string, mode: Open_Mode) -> Option
+fn file_read(f: *File, buf: []u8) -> s64
+fn file_write(f: *File, data: []u8) -> s64
+fn file_seek(f: *File, off: s64, whence: Seek) -> s64
+fn file_size(f: *File) -> s64
+fn file_close(f: *File)
+fn file_exists(path: string) -> bool
+fn is_dir(path: string) -> bool
+fn make_dir(path: string) -> bool
+fn make_dir_all(path: string) -> bool
+fn remove_file(path: string) -> bool
+fn rename(a: string, b: string) -> bool
+fn list_dir(path: string) -> [..]Dir_Entry
+fn walk(path: string, cb: *fn(Dir_Entry) -> bool)
+fn glob(pattern: string) -> [..]string
+
+fn path_join(a: string, b: string) -> string
+fn path_dirname(p: string) -> string
+fn path_basename(p: string) -> string
+fn path_extension(p: string) -> string
+fn path_stem(p: string) -> string
+fn path_normalize(p: string) -> string
+fn path_absolute(p: string) -> string
+```
+
+## 8. Process, OS, Time, Dynlib
+
+run and run_capture replace the nasm and ld invocations in st_main.c once self-hosted. Dynlib is also what comptime plugins need.
+
+- [ ] Process API
+- [ ] Env, cwd, exit, args
+- [ ] Time
+- [ ] Dynlib
+
+```
+fn run(args: []string) -> Process_Result
+fn run_capture(args: []string) -> Process_Result
+fn spawn(args: []string) -> Option
+fn wait(p: *Process) -> s32
+fn kill(p: *Process)
+fn get_env(name: string) -> Option
+fn get_cwd() -> string
+fn set_cwd(p: string) -> bool
+fn exit(code: s32)
+fn args() -> []string
+fn now_ns() -> u64
+fn monotonic_ns() -> u64
+fn sleep_ms(ms: s64)
+fn dynlib_open(path: string) -> Option
+fn dynlib_symbol(l: *Dynlib, name: string) -> Option
+fn dynlib_close(l: *Dynlib)
+```
+
+## 9. Platform layer
+
+Raw syscalls on Linux and kernel32 externs on Windows, so Io and Fs never touch libc.
+
+- [ ] Linux syscall wrappers
+- [ ] Windows kernel32 wrappers
+
+```
+fn sys_read(fd: s32, buf: *void, n: s64) -> s64
+fn sys_write(fd: s32, buf: *void, n: s64) -> s64
+fn sys_open(path: *u8, flags: s32, mode: s32) -> s32
+fn sys_close(fd: s32) -> s32
+fn sys_mmap(size: s64) -> *void
+fn sys_munmap(p: *void, size: s64)
+fn sys_clock(kind: s32) -> u64
+fn sys_exit(code: s32)
+```
+
+## 10. Bytes
+
+Key for the object emitter, WASM emitter, DWARF, and the linker.
+
+- [ ] Byte_Buffer
+
+```
+struct Byte_Buffer
+fn bb_init(b: *Byte_Buffer, a: Allocator)
+fn bb_u8(b: *Byte_Buffer, v: u8)
+fn bb_u16_le(b: *Byte_Buffer, v: u16)
+fn bb_u32_le(b: *Byte_Buffer, v: u32)
+fn bb_u64_le(b: *Byte_Buffer, v: u64)
+fn bb_u16_be(b: *Byte_Buffer, v: u16)
+fn bb_u32_be(b: *Byte_Buffer, v: u32)
+fn bb_bytes(b: *Byte_Buffer, data: []u8)
+fn bb_uleb128(b: *Byte_Buffer, v: u64)
+fn bb_sleb128(b: *Byte_Buffer, v: s64)
+fn bb_cstring(b: *Byte_Buffer, s: string)
+fn bb_align(b: *Byte_Buffer, n: s64)
+fn bb_pos(b: *Byte_Buffer) -> s64
+fn bb_patch_u32(b: *Byte_Buffer, at: s64, v: u32)
+fn bb_patch_u64(b: *Byte_Buffer, at: s64, v: u64)
+```
+
+## 11. Sort, containers, Math, Test
+
+- [ ] Sort: `sort(a: []$T, cmp: *fn(*T, *T) -> s32)`, `sort_by_key`, `binary_search`
+- [ ] Heap (priority queue)
+- [ ] Queue (ring buffer)
+- [ ] Stack
+- [ ] Bit_Array
+- [ ] Pool or slot map with generation handles (good for IR instruction and block ids)
+- [ ] Math: min, max, clamp, abs, lerp, sqrt, pow, trig
+- [ ] Vec2, Vec3, Vec4, Mat4
+- [ ] RNG: rng_seed, rng_u64, rng_range, rng_f64 (xoshiro or pcg)
+- [ ] Test: expect(cond, loc), expect_eq(a, b, loc), expect_str_eq
+- [ ] `@test` plugin so the runner finds tests automatically
+
+## 12. Compiler module
+
+Jai-style plan. Built-in plugins like `@format` live in `modules/compiler/default_plugins/`.
+
+- [ ] Workspace and Build_Options
+- [ ] Message union (File, Import, Decl_Typechecked, Phase, Complete)
+- [ ] Message intercept loop
+- [ ] add_build_file and add_build_string
+- [ ] parse_and_type_check
+- [ ] emit_error and emit_warning with Location
+- [ ] Type_Info reflection
+- [ ] insert_method
+- [ ] Plugin API in `compiler/plugin.st`
+
+```
+struct Workspace
+struct Build_Options
+
+fn compiler_create_workspace(name: string) -> *Workspace
+fn compiler_set_options(w: *Workspace, o: Build_Options)
+fn compiler_add_build_file(w: *Workspace, path: string)
+fn compiler_add_build_string(w: *Workspace, src: string, name: string)
+fn compiler_begin_intercept(w: *Workspace)
+fn compiler_next_message() -> *Message
+fn compiler_end_intercept(w: *Workspace)
+fn compiler_parse_and_type_check(w: *Workspace, src: string) -> Option
+fn compiler_emit_error(loc: Location, fmt: string, args: ...)
+fn compiler_emit_warning(loc: Location, fmt: string, args: ...)
+
+fn type_info_of(t: Type_Info) -> *Type_Info
+fn type_members(t: *Type_Info) -> []Member
+fn type_has_method(t: *Type_Info, name: string) -> bool
+fn type_find_member(t: *Type_Info, name: string) -> Option
+fn insert_method(t: *Type_Info, src: string) -> bool
+fn type_size(t: *Type_Info) -> s64
+fn type_align(t: *Type_Info) -> s64
+fn type_name(t: *Type_Info) -> string
+fn enum_name(e: any) -> string
+```
+
+Plugin API:
+
+```
+struct Plugin { name: string; on_attribute: *fn(*Decl, Attribute) -> void; on_call: *fn(*Call) -> void; }
+fn plugin_register(p: Plugin)
+fn attribute_args(a: Attribute) -> []Expr
+fn decl_name(d: *Decl) -> string
+fn decl_location(d: *Decl) -> Location
+fn call_arg_count(c: *Call) -> s64
+fn string_literal_value(e: Expr) -> Option
+```
+
+## 13. Later: Thread, Async, Net
+
+- [ ] Thread: thread_spawn, thread_join, Mutex, Cond, Atomic ops
+- [ ] Thread_Pool with submit and wait_all (the multithreaded tester can use it right away)
+- [ ] Event_Loop (io_uring on Linux, IOCP on Windows) with poll, submit_read, submit_write
+- [ ] Coro (stackless): coro_create, coro_resume, coro_yield, coro_done
+- [ ] Net: tcp_listen, tcp_accept, tcp_connect, tcp_read, tcp_write, close
+- [ ] Http request parser, for the webserver goal
+
+## 14. Smaller modules
+
+- [ ] Hash (crc32, fnv, sha256)
+- [ ] Base64
+- [ ] Hex
+- [ ] Utf8 or Unicode
+- [ ] Rand
+- [ ] Json (after Map, String_Builder and Fs exist, since it uses all three)
