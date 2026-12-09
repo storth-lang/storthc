@@ -1,7 +1,3 @@
-// Bugs
-#import "Libc";
-#import "Array";
-
 struct Map {
     key: []u32;
     value: []$T;
@@ -30,14 +26,23 @@ fn double(x: i32) -> i32 {
     return x * 2;
 }
 
+fn for_expansion(m: Map($T), body: #body) {
+    for i: 0..map.value.len {
+        body(map.key[i], map.value[i]);
+    }
+}
+
 pub fn main() -> i8 {
     keys : []u32 = {1, 2, 3};
     values : []i32 = {10, 20, 30};
     map := Map { keys, values };
 
     map = twice(double, map);
-    for i: 0..map.value.len {
-        printf("Key %zu => Value %d\n", map.key[i], map.value[i]);
+    for key, value: map {
+        println("Key {} => Value {}", key, value);
     }
     return 0;
 }
+
+#import "Prelude";
+#import "Array";

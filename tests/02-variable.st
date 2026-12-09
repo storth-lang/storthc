@@ -1,12 +1,13 @@
-#import "Libc";
-
 pub fn main() -> i32 {
     x :: 2;
 
-    printf("Hello world %d\n", x);
+    print("Hello world {}\n", x);
     str, cond := "Aboba", false;
 
-    if !cond then printf("%.*s", cast(i32)str.len, str.ptr);
+    if !cond then println("{}", str);
 
     return 0;
 }
+
+#import "Prelude";
+

@@ -1,16 +1,9 @@
-#import "Os";
-
-// the witness methods are named like the Os functions they call:
-// 'Os.write' must reach the module function, not the witness method.
-trait Sink($T) {
-    fn make(fd: i32) -> Self;
+trait Sink($T) { fn make(fd: i32) -> Self;
     fn write(self: *Self, data: string) -> i64;
     fn close(self: *Self) -> void;
 }
 
-struct Fd {
-    fd: i32;
-}
+struct Fd { fd: i32; }
 
 sink := Sink(Fd) {
     fn make(fd: i32) -> Self {
@@ -30,5 +23,7 @@ pub fn main() -> i32 {
     f := sink.make(1);
     n := sink.write(&f, "written through Os.write\n");
     sink.close(&f);
-    return cast(i32)(n - 25);
+    return cast(i32)n - 25;
 }
+
+#import "Os";

@@ -84,25 +84,5 @@ pub fn split(s: string, sep: char) -> [..]string {
     return out;
 }
 
-pub fn parse_int(s: string) -> Option(i64) {
-    if s.len == 0 then return .None;
-    neg := false;
-    i : i64 = 0;
-    if s.ptr[0] == '-' {
-        neg = true;
-        i = 1;
-        if s.len == 1 then return .None;
-    }
-    n : i64 = 0;
-    while i < s.len {
-        c := s.ptr[i];
-        if c < '0' or c > '9' then return .None;
-        n = n * 10 + (cast(i64) c - 48);
-        i += 1;
-    }
-    if neg then n = 0 - n;
-    return .Some(n);
-}
-
 #import "Array";
 #import "Error";

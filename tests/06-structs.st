@@ -1,5 +1,3 @@
-#import "Libc";
-
 struct Person {
     name: string;
     age : i32;
@@ -11,17 +9,20 @@ fn rename_person(p: *Person, name: string) {
 
 pub fn main() -> i32 {
     p := Person {
+        age = 28,
         name = "Pogmega",
-        age = 28
     };
 
-    printf("Before mode => %s\n", cstr(p.name));
+    print("Before mode => {}\n", p.name);
 
     rename_person(&p, "Urmom");
-    printf("After mode => %s\n", cstr(p.name));
+    print("After mode => {}\n", p.name);
 
     pp := Person { "Hallo", 3445, };
-    printf("Designated => %s %d\n", cstr(pp.name), pp.age);
+    print("Designated => {}\n", pp);
 
     return 0;
 }
+
+#import "Prelude";
+

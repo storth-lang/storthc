@@ -1,759 +1,685 @@
+// st_tester - snapshot test runner for storthc.
+//
+// Ported from tsoding/b's btest (https://github.com/tsoding/b, src/btest.rs).
+// Expectations live in a human readable, diff friendly JSON file (tests.json)
+// instead of an opaque binary blob. Self contained: libc + POSIX only.
+//
+//   cc -std=c11 -Wall -Wextra -pthread -o build/st_tester tests/st_tester.c
+//
+// See tests/NOTES.txt for the file format and the full flag list.
+
 #define _XOPEN_SOURCE 700
 
 #include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <fnmatch.h>
 #include <limits.h>
 #include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#include "utils/st_arena.h"
-#include "utils/st_helper.h"
-#include "utils/st_ht.h"
-#include "utils/st_process.h"
-#include "utils/st_string.h"
+#define DEFAULT_JSON     "tests.json"
+#define DEFAULT_COMPILER "../build/storthc"
+#define DEFAULT_IMPORT   ".."
+#define GARBAGE_DIR      "build"
+#define MAX_DIFF_LINES   12
 
-#define RECORD_DB_PATH "record.sth"
-#define DB_MAGIC_V1 "STHREC01"
-#define DB_MAGIC_V2 "STHREC02"
-#define SHA_HEX 64
-#define SHA_RAW 32
-#define MAX_DIFF_LINES 12
+#define RESET  "\x1b[0m"
+#define GREEN  "\x1b[32m"
+#define RED    "\x1b[31m"
+#define BLUE   "\x1b[94m"
+#define GREY   "\x1b[90m"
+#define YELLOW "\x1b[33m"
 
-#define C_GREEN "\x1b[32m"
-#define C_BOLD_GREEN "\x1b[1m\x1b[32m"
-#define C_BOLD_CYAN "\x1b[1m\x1b[36m"
-#define C_BOLD_YELLOW "\x1b[1m\x1b[33m"
+static int g_color;
+static int g_quiet;
 
-static const u8 pad4[] = {0x00, 0xFF, 0x00, 0xFF};
-static const u8 pad8[] = {0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF};
+static const char *col(const char *c) { return g_color ? c : ""; }
 
-static b8 g_color;
-
-static const char *col(const char *code) {
-    return g_color ? code : "";
+static void die(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "ERROR: ");
+    vfprintf(stderr, fmt, ap);
+    fprintf(stderr, "\n");
+    va_end(ap);
+    exit(1);
 }
 
-typedef enum {
-    ENTRY_SET,
-    ENTRY_RECORDED,
-} entry_state_t;
-
-typedef struct {
-    entry_state_t kind;
-    char *file_name;
-    char *cmd;
-    u8 sha_of_file[SHA_RAW];
-    i32 expected_status;
-    char *result;
-    u32 result_len;
-} test_entry_t;
-
-typedef struct {
-    ST_arena_t *arena;
-    test_entry_t *items;
-    u32 count;
-    u32 capacity;
-    ST_ht_t by_name;
-} test_db_t;
-
-static char *arena_strdup(ST_arena_t *a, const char *s) {
-    u32 n = (u32)strlen(s);
-    char *p = ST_arena_push(a, n + 1);
-    memcpy(p, s, n + 1);
+static void *xrealloc(void *p, size_t n) {
+    p = realloc(p, n ? n : 1);
+    if (!p) die("out of memory");
     return p;
 }
 
-static const char *canon_rel(const char *p) {
-    while (p[0] == '.' && p[1] == '/') p += 2;
+static char *xstrdup(const char *s) {
+    size_t n = strlen(s) + 1;
+    char *p = xrealloc(NULL, n);
+    memcpy(p, s, n);
     return p;
 }
 
-static ST_ht_generic_t *name_key(ST_arena_t *a, const char *name) {
-    ST_ht_generic_t *k = ST_arena_push(a, sizeof(*k));
-    k->tag = (void *)name;
-    k->size = (u32)strlen(name);
-    return k;
+static char *xsprintf(const char *fmt, ...) {
+    va_list ap, ap2;
+    va_start(ap, fmt);
+    va_copy(ap2, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    char *p = xrealloc(NULL, (size_t)n + 1);
+    vsnprintf(p, (size_t)n + 1, fmt, ap2);
+    va_end(ap2);
+    return p;
 }
 
-static test_entry_t *db_find(test_db_t *db, const char *name) {
-    ST_ht_generic_t key = {.tag = (void *)canon_rel(name), .size = (u32)strlen(canon_rel(name))};
-    u32 *idx = (u32 *)ST_ht_get(&db->by_name, key).tag;
-    return idx ? &db->items[*idx] : NULL;
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
 
-static test_entry_t *db_push(test_db_t *db, const char *name) {
-    test_entry_t blank;
-    memset(&blank, 0, sizeof(blank));
-    blank.file_name = arena_strdup(db->arena, canon_rel(name));
-    blank.cmd = "";
-    blank.result = "";
-    ST_da_append_arena(db->arena, db, blank);
+// ---------------------------------------------------------------- byte buffer
 
-    u32 *idx = ST_arena_push(db->arena, sizeof(*idx));
-    *idx = db->count - 1;
-    ST_ht_set(&db->by_name, name_key(db->arena, db->items[*idx].file_name),
-              (ST_ht_generic_t){.tag = idx, .size = sizeof(*idx)});
-    return &db->items[*idx];
-}
+typedef struct {
+    char *p;
+    size_t len, cap;
+} buf_t;
 
-static u32 codec_state;
-
-static void codec_reset(void) {
-    codec_state = 0x53544831;
-}
-
-static u8 codec_next(void) {
-    codec_state ^= codec_state << 13;
-    codec_state ^= codec_state >> 17;
-    codec_state ^= codec_state << 5;
-    return (u8)codec_state;
-}
-
-static b8 v1_read_bytes(FILE *f, void *p, size_t n) {
-    if (fread(p, 1, n, f) != n) return 0;
-    u8 *b = p;
-    for (size_t i = 0; i < n; i++) b[i] ^= codec_next();
-    return 1;
-}
-
-static b8 v1_read_u32(FILE *f, u32 *v) {
-    u8 b[4];
-    if (!v1_read_bytes(f, b, sizeof(b))) return 0;
-    *v = (u32)b[0] | (u32)b[1] << 8 | (u32)b[2] << 16 | (u32)b[3] << 24;
-    return 1;
-}
-
-static char *v1_read_str(FILE *f, ST_arena_t *a, u32 *out_len) {
-    u32 len;
-    if (!v1_read_u32(f, &len)) return NULL;
-    char *s = ST_arena_push(a, len + 1);
-    if (!v1_read_bytes(f, s, len)) return NULL;
-    s[len] = 0;
-    if (out_len) *out_len = len;
-    return s;
-}
-
-static b8 v1_read_pad(FILE *f, const u8 *pad, size_t n) {
-    u8 b[8];
-    return v1_read_bytes(f, b, n) && memcmp(b, pad, n) == 0;
-}
-
-static b8 hex_to_raw(const char *hex, u8 out[SHA_RAW]) {
-    for (u32 i = 0; i < SHA_RAW; i++) {
-        u32 v = 0;
-        for (u32 j = 0; j < 2; j++) {
-            char c = hex[i * 2 + j];
-            u32 d;
-            if (c >= '0' && c <= '9') d = (u32)(c - '0');
-            else if (c >= 'a' && c <= 'f') d = (u32)(c - 'a' + 10);
-            else return 0;
-            v = v << 4 | d;
-        }
-        out[i] = (u8)v;
+static void buf_push(buf_t *b, const void *data, size_t n) {
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap : 256;
+        while (cap < b->len + n + 1) cap *= 2;
+        b->p = xrealloc(b->p, cap);
+        b->cap = cap;
     }
-    return 1;
+    if (n) memcpy(b->p + b->len, data, n);
+    b->len += n;
+    b->p[b->len] = 0; // always NUL terminated
 }
 
-static u64 hash64(const u8 *p, size_t n) {
-    const u64 mul = 0x9E3779B97F4A7C15ULL;
-    u64 h = 0x243F6A8885A308D3ULL ^ ((u64)n * mul);
-    while (n >= 8) {
-        u64 w;
-        memcpy(&w, p, 8);
-        h = (h ^ w) * mul;
-        h ^= h >> 29;
-        p += 8;
-        n -= 8;
-    }
-    u64 tail = 0;
-    memcpy(&tail, p, n);
-    h = (h ^ tail) * mul;
-    h ^= h >> 32;
-    return h;
-}
+static void buf_str(buf_t *b, const char *s) { buf_push(b, s, strlen(s)); }
 
-static void db_init(test_db_t *db) {
-    memset(db, 0, sizeof(*db));
-    db->arena = ST_arena_alloc();
-    ST_ht_init(db->arena, &db->by_name, 64);
-}
-
-static b8 db_load_v1(const u8 *data, size_t len, test_db_t *db, const char *db_path) {
-    FILE *f = fmemopen((void *)data, len, "rb");
+// Always leaves a valid (possibly empty) string in b->p when it returns 1.
+static int read_file(const char *path, buf_t *out) {
+    FILE *f = fopen(path, "rb");
     if (!f) return 0;
-
-    char magic[8];
-    u32 count;
-    codec_reset();
-    if (fread(magic, 1, 8, f) != 8 || !v1_read_u32(f, &count)) {
-        fprintf(stderr, "error: %s is corrupt or not a record db\n", db_path);
-        fclose(f);
-        return 0;
-    }
-
-    for (u32 i = 0; i < count; i++) {
-        u8 kind;
-        char *name = NULL;
-        char *cmd = NULL;
-        char sha[SHA_HEX + 1];
-        i32 status = 0;
-        char *result = NULL;
-        u32 result_len = 0;
-        b8 ok = v1_read_bytes(f, &kind, 1)
-             && (name = v1_read_str(f, db->arena, NULL)) != NULL
-             && v1_read_pad(f, pad8, 8)
-             && (cmd = v1_read_str(f, db->arena, NULL)) != NULL
-             && v1_read_pad(f, pad4, 4)
-             && v1_read_bytes(f, sha, SHA_HEX + 1)
-             && v1_read_pad(f, pad4, 4)
-             && v1_read_u32(f, (u32 *)&status)
-             && v1_read_pad(f, pad4, 4)
-             && (result = v1_read_str(f, db->arena, &result_len)) != NULL
-             && v1_read_pad(f, pad8, 8);
-        if (!ok) {
-            fprintf(stderr, "error: %s truncated at entry %u\n", db_path, i);
-            fclose(f);
-            return 0;
-        }
-        test_entry_t *e = db_push(db, name);
-        e->kind = (entry_state_t)kind;
-        e->cmd = cmd;
-        if (!hex_to_raw(sha, e->sha_of_file)) memset(e->sha_of_file, 0, SHA_RAW);
-        e->expected_status = status;
-        e->result = result;
-        e->result_len = result_len;
-    }
+    char tmp[4096];
+    size_t n;
+    while ((n = fread(tmp, 1, sizeof tmp, f)) > 0) buf_push(out, tmp, n);
+    int ok = !ferror(f);
     fclose(f);
-    return 1;
+    if (!out->p) buf_push(out, "", 0);
+    return ok;
 }
+
+static int write_file(const char *path, const buf_t *b) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fwrite(b->p, 1, b->len, f) == b->len;
+    return fclose(f) == 0 && ok;
+}
+
+// ------------------------------------------------------------------ test rows
+
+typedef enum { STATE_ENABLED, STATE_DISABLED } state_t;
 
 typedef struct {
-    const u8 *p;
-    const u8 *end;
-    b8 bad;
-} cursor_t;
+    char *name;
+    char *expected_stdout;
+    int expected_status;
+    state_t state;
+    char *comment;
+} row_t;
 
-static u32 cur_u32(cursor_t *c) {
-    if (c->end - c->p < 4) {
-        c->bad = 1;
-        return 0;
-    }
-    u32 v = (u32)c->p[0] | (u32)c->p[1] << 8 | (u32)c->p[2] << 16 | (u32)c->p[3] << 24;
-    c->p += 4;
-    return v;
+typedef struct {
+    row_t *items;
+    size_t count, cap;
+} table_t;
+
+static row_t *table_find(table_t *t, const char *name) {
+    for (size_t i = 0; i < t->count; i++)
+        if (strcmp(t->items[i].name, name) == 0) return &t->items[i];
+    return NULL;
 }
 
-static const u8 *cur_bytes(cursor_t *c, size_t n) {
-    if ((size_t)(c->end - c->p) < n) {
-        c->bad = 1;
-        return NULL;
+static row_t *table_add(table_t *t, const char *name) {
+    if (t->count == t->cap) {
+        t->cap = t->cap ? t->cap * 2 : 64;
+        t->items = xrealloc(t->items, t->cap * sizeof *t->items);
     }
-    const u8 *r = c->p;
-    c->p += n;
+    row_t *r = &t->items[t->count++];
+    memset(r, 0, sizeof *r);
+    r->name = xstrdup(name);
+    r->expected_stdout = xstrdup("");
+    r->comment = xstrdup("");
     return r;
 }
 
-static char *cur_str(cursor_t *c, u32 *out_len) {
-    u32 len = cur_u32(c);
-    if (c->bad) return NULL;
-    const u8 *s = cur_bytes(c, (size_t)len + 1);
-    if (!s || s[len] != 0) {
-        c->bad = 1;
-        return NULL;
-    }
-    if (out_len) *out_len = len;
-    return (char *)s;
+static void row_set_str(char **field, const char *v) {
+    free(*field);
+    *field = xstrdup(v);
 }
 
-static b8 db_load_v2(const u8 *data, size_t len, test_db_t *db, const char *db_path) {
-    if (len < 8 + 4 + 4 + 8) {
-        fprintf(stderr, "error: %s is truncated\n", db_path);
-        return 0;
-    }
-    u64 want;
-    memcpy(&want, data + len - 8, 8);
-    if (hash64(data, len - 8) != want) {
-        fprintf(stderr, "error: %s failed its checksum (corrupt or edited by hand)\n", db_path);
-        return 0;
-    }
-
-    cursor_t c = {.p = data + 8, .end = data + len - 8, .bad = 0};
-    u32 count = cur_u32(&c);
-    cur_u32(&c);
-
-    for (u32 i = 0; i < count; i++) {
-        const u8 *kind = cur_bytes(&c, 1);
-        u32 status = cur_u32(&c);
-        const u8 *sha = cur_bytes(&c, SHA_RAW);
-        char *name = cur_str(&c, NULL);
-        char *cmd = cur_str(&c, NULL);
-        u32 result_len = 0;
-        char *result = cur_str(&c, &result_len);
-        if (c.bad || *kind > ENTRY_RECORDED) {
-            fprintf(stderr, "error: %s malformed at entry %u\n", db_path, i);
-            return 0;
-        }
-        test_entry_t *e = db_push(db, name);
-        e->kind = (entry_state_t)*kind;
-        e->cmd = cmd;
-        memcpy(e->sha_of_file, sha, SHA_RAW);
-        e->expected_status = (i32)status;
-        e->result = result;
-        e->result_len = result_len;
-    }
-    return 1;
+static int row_cmp(const void *a, const void *b) {
+    return strcmp(((const row_t *)a)->name, ((const row_t *)b)->name);
 }
 
-static b8 db_load(const char *db_path, test_db_t *db, b8 *migrated) {
-    db_init(db);
-    *migrated = 0;
-
-    FILE *probe = fopen(db_path, "rb");
-    if (!probe) return 1;
-    fclose(probe);
-
-    ST_string_t file;
-    if (!ST_read_entire_file(db->arena, &file, db_path)) {
-        fprintf(stderr, "error: could not read %s\n", db_path);
-        return 0;
-    }
-    if (file.len >= 8 && memcmp(file.data, DB_MAGIC_V2, 8) == 0) return db_load_v2(file.data, file.len, db, db_path);
-    if (file.len >= 8 && memcmp(file.data, DB_MAGIC_V1, 8) == 0) {
-        *migrated = 1;
-        return db_load_v1(file.data, file.len, db, db_path);
-    }
-    fprintf(stderr, "error: %s is corrupt or not a record db\n", db_path);
-    return 0;
-}
-
-static void put_u32(u8 **w, u32 v) {
-    (*w)[0] = (u8)v;
-    (*w)[1] = (u8)(v >> 8);
-    (*w)[2] = (u8)(v >> 16);
-    (*w)[3] = (u8)(v >> 24);
-    *w += 4;
-}
-
-static void put_str(u8 **w, const char *s, u32 len) {
-    put_u32(w, len);
-    memcpy(*w, s, len);
-    *w += len;
-    **w = 0;
-    *w += 1;
-}
-
-static b8 db_save(const char *path, test_db_t *db) {
-    size_t size = 8 + 4 + 4 + 8;
-    for (u32 i = 0; i < db->count; i++) {
-        test_entry_t *e = &db->items[i];
-        size += 1 + 4 + SHA_RAW + 3 * 5 + strlen(e->file_name) + strlen(e->cmd) + e->result_len;
-    }
-
-    u8 *buf = malloc(size);
-    u8 *w = buf;
-    memcpy(w, DB_MAGIC_V2, 8);
-    w += 8;
-    put_u32(&w, db->count);
-    put_u32(&w, 0);
-    for (u32 i = 0; i < db->count; i++) {
-        test_entry_t *e = &db->items[i];
-        *w++ = (u8)e->kind;
-        put_u32(&w, (u32)e->expected_status);
-        memcpy(w, e->sha_of_file, SHA_RAW);
-        w += SHA_RAW;
-        put_str(&w, e->file_name, (u32)strlen(e->file_name));
-        put_str(&w, e->cmd, (u32)strlen(e->cmd));
-        put_str(&w, e->result, e->result_len);
-    }
-    u64 sum = hash64(buf, (size_t)(w - buf));
-    memcpy(w, &sum, 8);
-    w += 8;
-
-    char tmp[PATH_MAX + 16];
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    FILE *f = fopen(tmp, "wb");
-    if (!f) {
-        fprintf(stderr, "error: could not open %s for writing\n", tmp);
-        free(buf);
-        return 0;
-    }
-    b8 ok = fwrite(buf, 1, (size_t)(w - buf), f) == (size_t)(w - buf);
-    if (fclose(f) != 0) ok = 0;
-    if (ok && rename(tmp, path) != 0) ok = 0;
-    if (!ok) {
-        remove(tmp);
-        fprintf(stderr, "error: failed writing %s\n", path);
-    }
-    free(buf);
-    return ok;
-}
+// ----------------------------------------------------------------------- JSON
+//
+// Just enough JSON for tests.json: an array of flat objects whose values are
+// strings or integers. Anything else is a parse error with line:col.
 
 typedef struct {
-    u32 h[8];
-    u8 buf[64];
-    u64 total;
-    u32 fill;
-} sha256_t;
+    const char *path;
+    const char *s;
+    size_t i, n;
+} jp_t;
 
-static const u32 sha_k[64] = {
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
-
-static u32 rotr32(u32 x, u32 n) {
-    return (x >> n) | (x << (32 - n));
-}
-
-static void sha256_block(sha256_t *s, const u8 *p) {
-    u32 w[64];
-    for (u32 i = 0; i < 16; i++)
-        w[i] = (u32)p[i * 4] << 24 | (u32)p[i * 4 + 1] << 16 | (u32)p[i * 4 + 2] << 8 | (u32)p[i * 4 + 3];
-    for (u32 i = 16; i < 64; i++) {
-        u32 s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-        u32 s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+static void jp_fail(jp_t *j, const char *msg) {
+    size_t line = 1, colm = 1;
+    for (size_t k = 0; k < j->i && k < j->n; k++) {
+        if (j->s[k] == '\n') line++, colm = 1;
+        else colm++;
     }
-    u32 a = s->h[0], b = s->h[1], c = s->h[2], d = s->h[3];
-    u32 e = s->h[4], f = s->h[5], g = s->h[6], h = s->h[7];
-    for (u32 i = 0; i < 64; i++) {
-        u32 s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-        u32 ch = (e & f) ^ (~e & g);
-        u32 t1 = h + s1 + ch + sha_k[i] + w[i];
-        u32 s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-        u32 mj = (a & b) ^ (a & c) ^ (b & c);
-        u32 t2 = s0 + mj;
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2;
+    die("%s:%zu:%zu: %s", j->path, line, colm, msg);
+}
+
+static void jp_ws(jp_t *j) {
+    while (j->i < j->n && isspace((unsigned char)j->s[j->i])) j->i++;
+}
+
+static int jp_peek(jp_t *j) {
+    jp_ws(j);
+    return j->i < j->n ? (unsigned char)j->s[j->i] : -1;
+}
+
+static void jp_expect(jp_t *j, char c) {
+    if (jp_peek(j) != c) {
+        char m[48];
+        snprintf(m, sizeof m, "expected `%c`", c);
+        jp_fail(j, m);
     }
-    s->h[0] += a;
-    s->h[1] += b;
-    s->h[2] += c;
-    s->h[3] += d;
-    s->h[4] += e;
-    s->h[5] += f;
-    s->h[6] += g;
-    s->h[7] += h;
+    j->i++;
 }
 
-static void sha256_init(sha256_t *s) {
-    static const u32 init[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    memcpy(s->h, init, sizeof(init));
-    s->total = 0;
-    s->fill = 0;
+static void utf8_push(buf_t *b, unsigned cp) {
+    char o[4];
+    size_t n;
+    if (cp < 0x80) o[0] = (char)cp, n = 1;
+    else if (cp < 0x800) o[0] = (char)(0xC0 | cp >> 6), o[1] = (char)(0x80 | (cp & 0x3F)), n = 2;
+    else if (cp < 0x10000)
+        o[0] = (char)(0xE0 | cp >> 12), o[1] = (char)(0x80 | ((cp >> 6) & 0x3F)),
+        o[2] = (char)(0x80 | (cp & 0x3F)), n = 3;
+    else
+        o[0] = (char)(0xF0 | cp >> 18), o[1] = (char)(0x80 | ((cp >> 12) & 0x3F)),
+        o[2] = (char)(0x80 | ((cp >> 6) & 0x3F)), o[3] = (char)(0x80 | (cp & 0x3F)), n = 4;
+    buf_push(b, o, n);
 }
 
-static void sha256_update(sha256_t *s, const u8 *p, size_t n) {
-    s->total += n;
-    while (n > 0) {
-        size_t take = 64 - s->fill;
-        if (take > n) take = n;
-        memcpy(s->buf + s->fill, p, take);
-        s->fill += (u32)take;
-        p += take;
-        n -= take;
-        if (s->fill == 64) {
-            sha256_block(s, s->buf);
-            s->fill = 0;
+static unsigned jp_hex4(jp_t *j) {
+    unsigned v = 0;
+    for (int k = 0; k < 4; k++) {
+        if (j->i >= j->n || !isxdigit((unsigned char)j->s[j->i])) jp_fail(j, "bad \\u escape");
+        char c = j->s[j->i++];
+        v = v * 16 + (unsigned)(isdigit((unsigned char)c) ? c - '0' : (tolower(c) - 'a' + 10));
+    }
+    return v;
+}
+
+// Returns a malloc'd NUL terminated string. Embedded NULs are not supported
+// (they cannot be part of text output we snapshot anyway).
+static char *jp_string(jp_t *j) {
+    jp_expect(j, '"');
+    buf_t b = {0};
+    for (;;) {
+        if (j->i >= j->n) jp_fail(j, "unterminated string");
+        char c = j->s[j->i++];
+        if (c == '"') break;
+        if (c != '\\') {
+            buf_push(&b, &c, 1);
+            continue;
+        }
+        if (j->i >= j->n) jp_fail(j, "unterminated escape");
+        c = j->s[j->i++];
+        switch (c) {
+        case '"': case '\\': case '/': buf_push(&b, &c, 1); break;
+        case 'n': buf_push(&b, "\n", 1); break;
+        case 'r': buf_push(&b, "\r", 1); break;
+        case 't': buf_push(&b, "\t", 1); break;
+        case 'b': buf_push(&b, "\b", 1); break;
+        case 'f': buf_push(&b, "\f", 1); break;
+        case 'u': {
+            unsigned cp = jp_hex4(j);
+            if (cp >= 0xD800 && cp < 0xDC00 && j->i + 1 < j->n && j->s[j->i] == '\\' && j->s[j->i + 1] == 'u') {
+                j->i += 2;
+                unsigned lo = jp_hex4(j);
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+            }
+            if (cp == 0) jp_fail(j, "\\u0000 is not supported");
+            utf8_push(&b, cp);
+            break;
+        }
+        default: jp_fail(j, "unknown escape");
         }
     }
+    if (!b.p) buf_push(&b, "", 0);
+    return b.p;
 }
 
-static void sha256_raw(sha256_t *s, u8 out[SHA_RAW]) {
-    u64 bits = s->total * 8;
-    u8 one = 0x80;
-    u8 zero = 0;
-    sha256_update(s, &one, 1);
-    while (s->fill != 56) sha256_update(s, &zero, 1);
-    u8 len[8];
-    for (u32 i = 0; i < 8; i++) len[i] = (u8)(bits >> (56 - i * 8));
-    sha256_update(s, len, 8);
-    for (u32 i = 0; i < 8; i++) {
-        out[i * 4] = (u8)(s->h[i] >> 24);
-        out[i * 4 + 1] = (u8)(s->h[i] >> 16);
-        out[i * 4 + 2] = (u8)(s->h[i] >> 8);
-        out[i * 4 + 3] = (u8)s->h[i];
+static long jp_int(jp_t *j) {
+    jp_ws(j);
+    char *end;
+    errno = 0;
+    long v = strtol(j->s + j->i, &end, 10);
+    if (end == j->s + j->i || errno) jp_fail(j, "expected an integer");
+    j->i = (size_t)(end - j->s);
+    return v;
+}
+
+static void table_load(table_t *t, const char *path) {
+    buf_t b = {0};
+    if (!read_file(path, &b)) {
+        if (!g_quiet) fprintf(stderr, "INFO: %s doesn't exist. Nothing to load.\n", path);
+        return;
     }
-}
+    if (!g_quiet) fprintf(stderr, "INFO: loading %s...\n", path);
 
-static b8 sha256_of(const char *path, u8 out[SHA_RAW]) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    sha256_t s;
-    sha256_init(&s);
-    u8 buf[16384];
-    size_t got;
-    while ((got = fread(buf, 1, sizeof(buf), f)) > 0) sha256_update(&s, buf, got);
-    b8 ok = !ferror(f);
-    fclose(f);
-    if (ok) sha256_raw(&s, out);
-    return ok;
-}
+    jp_t j = {path, b.p, 0, b.len};
+    jp_expect(&j, '[');
+    if (jp_peek(&j) == ']') return;
+    for (;;) {
+        size_t row_start = j.i;
+        char *name = NULL, *out = NULL, *comment = NULL;
+        int status = 0;
+        state_t state = STATE_ENABLED;
 
-static f64 now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (f64)ts.tv_sec * 1000.0 + (f64)ts.tv_nsec / 1e6;
-}
+        jp_expect(&j, '{');
+        if (jp_peek(&j) != '}') {
+            for (;;) {
+                char *key = jp_string(&j);
+                jp_expect(&j, ':');
+                if (!strcmp(key, "case")) free(name), name = jp_string(&j);
+                else if (!strcmp(key, "expected_stdout")) free(out), out = jp_string(&j);
+                else if (!strcmp(key, "expected_status")) status = (int)jp_int(&j);
+                else if (!strcmp(key, "comment")) free(comment), comment = jp_string(&j);
+                else if (!strcmp(key, "state")) {
+                    char *s = jp_string(&j);
+                    if (!strcmp(s, "Enabled")) state = STATE_ENABLED;
+                    else if (!strcmp(s, "Disabled")) state = STATE_DISABLED;
+                    else fprintf(stderr, "WARNING: invalid state name `%s`\n", s);
+                    free(s);
+                } else {
+                    j.i = row_start;
+                    char m[256];
+                    snprintf(m, sizeof m, "unknown test row field `%.100s`", key);
+                    jp_fail(&j, m);
+                }
+                free(key);
+                if (jp_peek(&j) == ',') { j.i++; continue; }
+                break;
+            }
+        }
+        jp_expect(&j, '}');
 
-static char *cmd_expand(const char *cmd, const char *file_name) {
-    size_t flen = strlen(file_name);
-    size_t cap = strlen(cmd) + 1;
-    for (const char *p = cmd; (p = strstr(p, "$file")); p += 5) cap += flen;
-
-    char *out = malloc(cap);
-    char *w = out;
-    const char *r = cmd;
-    while (*r) {
-        if (r[0] == '$' && strncmp(r, "$file", 5) == 0) {
-            memcpy(w, file_name, flen);
-            w += flen;
-            r += 5;
+        if (!name) {
+            fprintf(stderr, "WARNING: row without a `case` field, ignoring it\n");
+            free(out), free(comment);
+        } else if (table_find(t, name)) {
+            fprintf(stderr, "WARNING: redefinition of case `%s`, keeping only the first\n", name);
+            free(name), free(out), free(comment);
         } else {
-            *w++ = *r++;
+            row_t *r = table_add(t, name);
+            if (out) free(r->expected_stdout), r->expected_stdout = out;
+            if (comment) free(r->comment), r->comment = comment;
+            r->expected_status = status;
+            r->state = state;
+            free(name);
+        }
+
+        if (jp_peek(&j) == ',') { j.i++; continue; }
+        break;
+    }
+    jp_expect(&j, ']');
+    free(b.p);
+}
+
+static void json_str(buf_t *b, const char *s) {
+    buf_str(b, "\"");
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        switch (*p) {
+        case '"': buf_str(b, "\\\""); break;
+        case '\\': buf_str(b, "\\\\"); break;
+        case '\n': buf_str(b, "\\n"); break;
+        case '\r': buf_str(b, "\\r"); break;
+        case '\t': buf_str(b, "\\t"); break;
+        default:
+            if (*p < 0x20 || *p == 0x7F) {
+                char e[8];
+                snprintf(e, sizeof e, "\\u%04x", *p);
+                buf_str(b, e);
+            } else buf_push(b, p, 1);
         }
     }
-    *w = 0;
-    return out;
+    buf_str(b, "\"");
 }
 
-static void exe_path_of(const char *file_name, char *out, size_t n) {
-    if (strchr(file_name, '/')) snprintf(out, n, "%s.exe", file_name);
-    else snprintf(out, n, "./%s.exe", file_name);
+static void table_save(table_t *t, const char *path) {
+    qsort(t->items, t->count, sizeof *t->items, row_cmp); // sorted => tidy git diffs
+    buf_t b = {0};
+    buf_str(&b, "[\n");
+    for (size_t i = 0; i < t->count; i++) {
+        row_t *r = &t->items[i];
+        char num[32];
+        snprintf(num, sizeof num, "%d", r->expected_status);
+        buf_str(&b, "    {\n        \"case\": ");
+        json_str(&b, r->name);
+        buf_str(&b, ",\n        \"expected_stdout\": ");
+        json_str(&b, r->expected_stdout);
+        buf_str(&b, ",\n        \"expected_status\": ");
+        buf_str(&b, num);
+        buf_str(&b, ",\n        \"state\": ");
+        json_str(&b, r->state == STATE_ENABLED ? "Enabled" : "Disabled");
+        buf_str(&b, ",\n        \"comment\": ");
+        json_str(&b, r->comment);
+        buf_str(&b, i + 1 < t->count ? "\n    },\n" : "\n    }\n");
+    }
+    buf_str(&b, "]\n");
+    if (!g_quiet) fprintf(stderr, "INFO: saving %s...\n", path);
+    if (!write_file(path, &b)) die("could not write %s: %s", path, strerror(errno));
+    free(b.p);
 }
 
-static i32 run_capture(const char *const *args, char **out, u32 *out_len) {
-    FILE *tmp = tmpfile();
-    if (!tmp) {
-        *out = malloc(1);
-        (*out)[0] = 0;
-        *out_len = 0;
-        return -1;
+// ------------------------------------------------------------ running a case
+
+typedef struct {
+    const char *compiler;
+    const char *import_dir;
+    const char *root;  // absolute project root, scrubbed from output
+    const char *dir;   // absolute tests dir, scrubbed from output
+    int timeout_s;
+} cfg_t;
+
+typedef enum { OUT_BUILD_FAIL, OUT_BUILD_TIMEOUT, OUT_RAN, OUT_RUN_TIMEOUT } outcome_kind_t;
+
+typedef struct {
+    outcome_kind_t kind;
+    int status;        // exit status (128+signal if killed) of the failing step / the program
+    char *stdout_text; // normalized
+    char *stderr_text; // normalized, only shown for diagnostics
+    char *build_log;   // compiler output, shown on build failure
+    double ms;
+} outcome_t;
+
+// Run argv with stdout/stderr redirected into files. Returns the exit status
+// (128+sig if killed by a signal) or -1 if the timeout hit (child is killed).
+static int spawn_wait(char *const argv[], const char *out_path, const char *err_path, int timeout_s) {
+    pid_t pid = fork();
+    if (pid < 0) die("fork: %s", strerror(errno));
+    if (pid == 0) {
+        int in = open("/dev/null", O_RDONLY);
+        int out = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int err = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (in < 0 || out < 0 || err < 0) _exit(126);
+        dup2(in, 0), dup2(out, 1), dup2(err, 2);
+        close(in), close(out), close(err);
+        execvp(argv[0], argv);
+        dprintf(2, "exec %s: %s\n", argv[0], strerror(errno));
+        _exit(127);
+    }
+    double deadline = now_ms() + timeout_s * 1000.0;
+    int st;
+    for (;;) {
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid) break;
+        if (r < 0 && errno != EINTR) die("waitpid: %s", strerror(errno));
+        if (now_ms() > deadline) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &st, 0);
+            return -1;
+        }
+        struct timespec ts = {0, 2 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+    }
+    if (WIFEXITED(st)) return WEXITSTATUS(st);
+    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
+    return 255;
+}
+
+// Replace every occurrence of `from` in `s` with `to`. Consumes s.
+static char *replace_all(char *s, const char *from, const char *to) {
+    size_t fl = strlen(from);
+    if (!fl || !strstr(s, from)) return s;
+    buf_t b = {0};
+    for (const char *p = s; *p;) {
+        if (!strncmp(p, from, fl)) buf_str(&b, to), p += fl;
+        else buf_push(&b, p++, 1);
+    }
+    free(s);
+    return b.p ? b.p : xstrdup("");
+}
+
+// Strip ANSI escapes and scrub machine specific absolute paths so snapshots
+// are portable between checkouts. Consumes s.
+static char *normalize(char *s, const cfg_t *c) {
+    s = replace_all(s, c->dir, "<tests>"); // tests dir lives inside root: do it first
+    s = replace_all(s, c->root, "<root>");
+    buf_t b = {0};
+    for (const char *p = s; *p;) {
+        if (p[0] == '\x1b' && p[1] == '[') {
+            p += 2;
+            while (*p && !(*p >= '@' && *p <= '~')) p++;
+            if (*p) p++;
+        } else buf_push(&b, p++, 1);
+    }
+    free(s);
+    return b.p ? b.p : xstrdup("");
+}
+
+static char *slurp(const char *path) {
+    buf_t b = {0};
+    read_file(path, &b);
+    return b.p ? b.p : xstrdup("");
+}
+
+static void run_case(const cfg_t *c, const char *name, outcome_t *o) {
+    memset(o, 0, sizeof *o);
+    double t0 = now_ms();
+
+    char *src = xsprintf("%s.st", name);
+    char *exe = xsprintf("%s/%s", GARBAGE_DIR, name);
+    char *bout = xsprintf("%s/%s.build.out", GARBAGE_DIR, name);
+    char *berr = xsprintf("%s/%s.build.err", GARBAGE_DIR, name);
+    char *rout = xsprintf("%s/%s.run.out", GARBAGE_DIR, name);
+    char *rerr = xsprintf("%s/%s.run.err", GARBAGE_DIR, name);
+
+    remove(exe);
+    char *const build[] = {(char *)c->compiler, "build", "exe", src, "--quiet", "--import_dir",
+                           (char *)c->import_dir, "-o", exe, NULL};
+    int bs = spawn_wait(build, bout, berr, c->timeout_s);
+    if (bs != 0) {
+        o->kind = bs < 0 ? OUT_BUILD_TIMEOUT : OUT_BUILD_FAIL;
+        o->status = bs;
+        char *a = slurp(bout), *e = slurp(berr);
+        buf_t b = {0};
+        buf_str(&b, a), buf_str(&b, e);
+        free(a), free(e);
+        o->build_log = normalize(b.p ? b.p : xstrdup(""), c);
+        o->stdout_text = xstrdup("");
+        o->stderr_text = xstrdup("");
+    } else {
+        // storthc programs don't flush libc's stdout buffer on exit unless it
+        // is a tty; `storthc run` wraps them in stdbuf for that reason, so do we.
+        char *const run[] = {"stdbuf", "-o0", "-e0", exe, NULL};
+        int rs = spawn_wait(run, rout, rerr, c->timeout_s);
+        o->kind = rs < 0 ? OUT_RUN_TIMEOUT : OUT_RAN;
+        o->status = rs;
+        o->stdout_text = normalize(slurp(rout), c);
+        o->stderr_text = normalize(slurp(rerr), c);
+        o->build_log = xstrdup("");
     }
 
-    ST_proc_t proc;
-    memset(&proc, 0, sizeof(proc));
-    proc.id = (void *)-1;
-    proc.opt.out = tmp;
-    proc.opt.merge_err = 1;
-    u32 n = 0;
-    while (args[n] && n < MAX_ARGS) {
-        proc.opt.args[n] = args[n];
-        n += 1;
-    }
-    proc.opt.args[n] = NULL;
-
-    ST_run_process(&proc);
-    i32 status = proc.exited_normally ? proc.exit_code : -1;
-
-    fflush(tmp);
-    long size = ftell(tmp);
-    if (size < 0) size = 0;
-    rewind(tmp);
-    char *buf = malloc((size_t)size + 1);
-    size_t got = size > 0 ? fread(buf, 1, (size_t)size, tmp) : 0;
-    buf[got] = 0;
-    fclose(tmp);
-
-    *out = buf;
-    *out_len = (u32)got;
-    return status;
+    remove(exe), remove(bout), remove(berr), remove(rout), remove(rerr);
+    free(src), free(exe), free(bout), free(berr), free(rout), free(rerr);
+    o->ms = now_ms() - t0;
 }
+
+// --------------------------------------------------------------------- jobs
 
 typedef enum {
-    JOB_OK,
-    JOB_HASH_READ,
-    JOB_HASH_MISMATCH,
-    JOB_BUILD_FAILED,
-} job_err_t;
+    RES_OK,
+    RES_NEVER_RECORDED,
+    RES_MISMATCH,
+    RES_BUILD_FAIL,
+    RES_TIMEOUT,
+    RES_DISABLED,
+    RES_RECORDED,
+    RES_COUNT
+} result_t;
+
+static const struct {
+    const char *tag;
+    const char *color;
+    const char *desc;
+} RESULT[RES_COUNT] = {
+    [RES_OK] = {" OK ", GREEN, "passed"},
+    [RES_NEVER_RECORDED] = {"NEW?", BLUE, "never recorded"},
+    [RES_MISMATCH] = {"FAIL", RED, "unexpected stdout or exit status"},
+    [RES_BUILD_FAIL] = {"BLD!", RED, "build failed"},
+    [RES_TIMEOUT] = {"TIME", RED, "timeout"},
+    [RES_DISABLED] = {"SKIP", GREY, "disabled"},
+    [RES_RECORDED] = {"REC ", BLUE, "recorded"},
+};
 
 typedef struct {
-    const test_entry_t *entry;
-    b8 done;
-    job_err_t err;
-    b8 have_exe;
-    i32 status;
-    char *out;
-    u32 out_len;
-    u8 sha[SHA_RAW];
-    char *cmd_used;
-    f64 ms;
-    b8 passed;
+    const char *name;
+    const row_t *row; // NULL if never recorded. Valid only until the table is modified.
+    int record;
+    result_t result;
+    outcome_t out;
+    int ran, done;
 } job_t;
 
 typedef struct {
-    b8 record_mode;
+    const cfg_t *cfg;
     job_t *jobs;
-    u32 count;
-    u32 next;
-    u32 flushed;
+    size_t count, next, flushed;
     pthread_mutex_t mu;
 } pool_t;
 
-static void run_job(job_t *j, b8 record_mode) {
-    const test_entry_t *e = j->entry;
-    f64 t0 = now_ms();
-    j->out = NULL;
-    j->out_len = 0;
+static void print_ms(double ms) {
+    if (ms >= 1000.0) printf("  %s%.2fs%s", col(GREY), ms / 1000.0, col(RESET));
+    else printf("  %s%.0fms%s", col(GREY), ms, col(RESET));
+}
 
-    if (!sha256_of(e->file_name, j->sha)) {
-        j->err = JOB_HASH_READ;
-        goto finish;
-    }
-    if (!record_mode && memcmp(j->sha, e->sha_of_file, SHA_RAW) != 0) {
-        j->err = JOB_HASH_MISMATCH;
-        goto finish;
-    }
-
-    char exe[PATH_MAX + 8];
-    exe_path_of(e->file_name, exe, sizeof(exe));
-    remove(exe);
-
-    j->cmd_used = cmd_expand(e->cmd, e->file_name);
-    const char *sh_args[] = {"sh", "-c", j->cmd_used, NULL};
-    i32 status = run_capture(sh_args, &j->out, &j->out_len);
-
-    j->have_exe = access(exe, F_OK) == 0;
-    if (j->have_exe && status != 0) {
-        j->err = JOB_BUILD_FAILED;
-        j->status = status;
-        remove(exe);
-        goto finish;
-    }
-    if (j->have_exe) {
-        free(j->out);
-        const char *exe_args[] = {exe, NULL};
-        status = run_capture(exe_args, &j->out, &j->out_len);
-        remove(exe);
-    }
-    j->status = status;
-    j->err = JOB_OK;
-
-finish:
-    j->ms = now_ms() - t0;
-    if (!record_mode) {
-        j->passed = j->err == JOB_OK && j->status == e->expected_status && j->out_len == e->result_len &&
-                    (j->out_len == 0 || memcmp(j->out, e->result, j->out_len) == 0);
-    } else {
-        j->passed = j->err == JOB_OK;
+static void print_indented(const char *text) {
+    const char *p = text;
+    while (*p) {
+        size_t n = strcspn(p, "\n");
+        printf("       %s|%s %.*s\n", col(GREY), col(RESET), (int)n, p);
+        p += n + (p[n] == '\n');
     }
 }
 
-static void print_ms(f64 ms) {
-    if (ms >= 1000.0) printf("  %s%.2fs%s", col(ST_COLOR_GREY), ms / 1000.0, col(ST_COLOR_RESET));
-    else printf("  %s%.0fms%s", col(ST_COLOR_GREY), ms, col(ST_COLOR_RESET));
-}
-
-static void print_indented(const char *text, u32 len) {
-    u32 start = 0;
-    while (start < len) {
-        u32 end = start;
-        while (end < len && text[end] != '\n') end += 1;
-        printf("       %s|%s %.*s\n", col(ST_COLOR_GREY), col(ST_COLOR_RESET), (int)(end - start), text + start);
-        start = end + 1;
-    }
-}
-
-static void print_diff(const char *expected, const char *got) {
-    u32 line = 1;
-    u32 shown = 0;
-    u32 hidden = 0;
-    while (*expected || *got) {
-        size_t elen = strcspn(expected, "\n");
-        size_t glen = strcspn(got, "\n");
-        if (elen != glen || memcmp(expected, got, elen) != 0) {
+static void print_diff(const char *exp, const char *got) {
+    unsigned line = 1, shown = 0, hidden = 0;
+    while (*exp || *got) {
+        size_t el = strcspn(exp, "\n"), gl = strcspn(got, "\n");
+        if (el != gl || memcmp(exp, got, el) != 0) {
             if (shown < MAX_DIFF_LINES) {
-                printf("       %sline %u%s\n", col(ST_COLOR_GREY), line, col(ST_COLOR_RESET));
-                printf("       %s- %.*s%s\n", col(ST_COLOR_RED), (int)elen, expected, col(ST_COLOR_RESET));
-                printf("       %s+ %.*s%s\n", col(C_GREEN), (int)glen, got, col(ST_COLOR_RESET));
-                shown += 1;
-            } else {
-                hidden += 1;
-            }
+                printf("       %sline %u%s\n", col(GREY), line, col(RESET));
+                printf("       %s- %.*s%s\n", col(RED), (int)el, exp, col(RESET));
+                printf("       %s+ %.*s%s\n", col(GREEN), (int)gl, got, col(RESET));
+                shown++;
+            } else hidden++;
         }
-        expected += elen + (expected[elen] == '\n');
-        got += glen + (got[glen] == '\n');
-        line += 1;
+        exp += el + (exp[el] == '\n');
+        got += gl + (got[gl] == '\n');
+        line++;
     }
-    if (hidden)
-        printf("       %s... %u more differing lines%s\n", col(ST_COLOR_GREY), hidden, col(ST_COLOR_RESET));
+    if (hidden) printf("       %s... %u more differing lines%s\n", col(GREY), hidden, col(RESET));
 }
 
-static void print_job(const job_t *j, b8 record_mode) {
-    const test_entry_t *e = j->entry;
-    const char *name_open = col(ST_COLOR_BOLD);
-    const char *reset = col(ST_COLOR_RESET);
+static int result_is_bad(result_t r) {
+    return r == RES_MISMATCH || r == RES_BUILD_FAIL || r == RES_TIMEOUT || r == RES_NEVER_RECORDED;
+}
 
-    if (record_mode) {
-        if (j->err == JOB_OK) {
-            printf("[%sREC%s ] %s%s%s -> status %d, %u bytes of output%s", col(C_BOLD_CYAN), reset, name_open,
-                   e->file_name, reset, j->status, j->out_len, j->have_exe ? "" : " (command output)");
-            print_ms(j->ms);
-            printf("\n");
-            return;
-        }
-    } else if (j->passed) {
-        printf("[%s OK %s] %s", col(C_BOLD_GREEN), reset, e->file_name);
-        print_ms(j->ms);
-        printf("\n");
-        return;
-    }
+static void print_job(const job_t *j) {
+    result_t r = j->result;
+    if (g_quiet && !result_is_bad(r)) return;
 
-    printf("[%sFAIL%s] %s%s%s", col(ST_COLOR_BOLD_RED), reset, name_open, e->file_name, reset);
-    print_ms(j->ms);
+    printf("[%s%s%s] %s", col(RESULT[r].color), RESULT[r].tag, col(RESET), j->name);
+    if (j->ran) print_ms(j->out.ms);
+    if (r == RES_RECORDED)
+        printf("  %sstatus %d, %zu bytes of stdout%s", col(GREY), j->out.status, strlen(j->out.stdout_text),
+               col(RESET));
     printf("\n");
 
-    if (j->err == JOB_HASH_READ) {
-        printf("       could not read or hash the file\n");
-    } else if (j->err == JOB_HASH_MISMATCH) {
-        printf("       %sfile hash mismatch%s (file modified or missing), rerecord it\n", col(ST_COLOR_YELLOW), reset);
-    } else if (j->err == JOB_BUILD_FAILED) {
-        printf("       %sbuild failed%s (status %d): `%s`\n", col(ST_COLOR_YELLOW), reset, j->status, j->cmd_used);
-        print_indented(j->out, j->out_len);
-    } else {
-        if (j->status != e->expected_status)
-            printf("       %sstatus%s: expected %d, got %s%d%s\n", col(ST_COLOR_YELLOW), reset, e->expected_status,
-                   col(ST_COLOR_RED), j->status, reset);
-        if (!(j->out_len == e->result_len && (j->out_len == 0 || memcmp(j->out, e->result, j->out_len) == 0))) {
-            printf("       %soutput mismatch%s (expected %u bytes, got %u bytes):\n", col(ST_COLOR_YELLOW), reset,
-                   e->result_len, j->out_len);
-            print_diff(e->result, j->out ? j->out : "");
+    if (r == RES_BUILD_FAIL) {
+        printf("       %sbuild failed%s (status %d)\n", col(YELLOW), col(RESET), j->out.status);
+        print_indented(j->out.build_log);
+    } else if (r == RES_TIMEOUT) {
+        printf("       %stimed out%s\n", col(YELLOW), col(RESET));
+    } else if (r == RES_NEVER_RECORDED) {
+        printf("       %snever recorded%s, run with `-a record -c %s`\n", col(YELLOW), col(RESET), j->name);
+    } else if (r == RES_MISMATCH) {
+        if (j->out.status != j->row->expected_status)
+            printf("       %sstatus%s: expected %d, got %s%d%s\n", col(YELLOW), col(RESET),
+                   j->row->expected_status, col(RED), j->out.status, col(RESET));
+        if (strcmp(j->out.stdout_text, j->row->expected_stdout) != 0) {
+            printf("       %sstdout mismatch%s (expected %zu bytes, got %zu bytes):\n", col(YELLOW), col(RESET),
+                   strlen(j->row->expected_stdout), strlen(j->out.stdout_text));
+            print_diff(j->row->expected_stdout, j->out.stdout_text);
+        }
+        if (j->out.stderr_text[0]) {
+            printf("       %sstderr:%s\n", col(YELLOW), col(RESET));
+            print_indented(j->out.stderr_text);
         }
     }
 }
 
 static void flush_ready(pool_t *p) {
-    while (p->flushed < p->count && p->jobs[p->flushed].done) {
-        print_job(&p->jobs[p->flushed], p->record_mode);
-        p->flushed += 1;
-    }
+    while (p->flushed < p->count && p->jobs[p->flushed].done) print_job(&p->jobs[p->flushed++]);
     fflush(stdout);
 }
 
-static void *worker_main(void *arg) {
+static void do_job(const cfg_t *c, job_t *j) {
+    if (j->row && j->row->state == STATE_DISABLED) {
+        j->result = RES_DISABLED;
+        return;
+    }
+    j->ran = 1;
+    run_case(c, j->name, &j->out);
+    outcome_t *o = &j->out;
+
+    if (o->kind == OUT_BUILD_FAIL) j->result = RES_BUILD_FAIL;
+    else if (o->kind == OUT_BUILD_TIMEOUT || o->kind == OUT_RUN_TIMEOUT) j->result = RES_TIMEOUT;
+    else if (j->record) j->result = RES_RECORDED;
+    else if (!j->row) j->result = RES_NEVER_RECORDED;
+    else if (o->status == j->row->expected_status && !strcmp(o->stdout_text, j->row->expected_stdout))
+        j->result = RES_OK;
+    else j->result = RES_MISMATCH;
+}
+
+static void *worker(void *arg) {
     pool_t *p = arg;
     for (;;) {
         pthread_mutex_lock(&p->mu);
-        u32 i = p->next;
-        if (i < p->count) p->next += 1;
+        size_t i = p->next;
+        if (i < p->count) p->next++;
         pthread_mutex_unlock(&p->mu);
         if (i >= p->count) break;
 
-        run_job(&p->jobs[i], p->record_mode);
+        do_job(p->cfg, &p->jobs[i]);
 
         pthread_mutex_lock(&p->mu);
         p->jobs[i].done = 1;
@@ -763,338 +689,253 @@ static void *worker_main(void *arg) {
     return NULL;
 }
 
-static u32 run_pool(job_t *jobs, u32 count, u32 threads, b8 record_mode) {
-    pool_t pool;
-    memset(&pool, 0, sizeof(pool));
-    pool.record_mode = record_mode;
-    pool.jobs = jobs;
-    pool.count = count;
-    pthread_mutex_init(&pool.mu, NULL);
-
+static void run_pool(const cfg_t *c, job_t *jobs, size_t n, int threads) {
+    pool_t p = {c, jobs, n, 0, 0, PTHREAD_MUTEX_INITIALIZER};
     if (threads < 1) threads = 1;
-    if (threads > count) threads = count;
-
-    pthread_t *ids = malloc(sizeof(*ids) * threads);
-    u32 started = 0;
-    for (u32 i = 0; i < threads; i++) {
-        if (pthread_create(&ids[i], NULL, worker_main, &pool) == 0) started += 1;
+    if ((size_t)threads > n) threads = (int)n;
+    if (threads <= 1) {
+        worker(&p);
+        return;
     }
-    if (started == 0) worker_main(&pool);
-    for (u32 i = 0; i < started; i++) pthread_join(ids[i], NULL);
+    pthread_t *ids = xrealloc(NULL, sizeof(pthread_t) * (size_t)threads);
+    int started = 0;
+    for (int i = 0; i < threads; i++)
+        if (pthread_create(&ids[i], NULL, worker, &p) == 0) started++;
+    if (!started) worker(&p);
+    for (int i = 0; i < started; i++) pthread_join(ids[i], NULL);
     free(ids);
-    pthread_mutex_destroy(&pool.mu);
-    return started ? started : 1;
 }
 
-static void jobs_free(job_t *jobs, u32 count) {
-    for (u32 i = 0; i < count; i++) {
-        free(jobs[i].out);
-        free(jobs[i].cmd_used);
+// ------------------------------------------------------------------- helpers
+
+static int str_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static int matches_any(char *const *pats, size_t n, const char *s) {
+    for (size_t i = 0; i < n; i++)
+        if (fnmatch(pats[i], s, 0) == 0) return 1;
+    return 0;
+}
+
+static void push_str(char ***arr, size_t *n, const char *s) {
+    *arr = xrealloc(*arr, (*n + 1) * sizeof **arr);
+    (*arr)[(*n)++] = xstrdup(s);
+}
+
+static int file_exists(const char *path) { return access(path, F_OK) == 0; }
+
+static void usage(FILE *f, const char *prog) {
+    fprintf(f,
+        "Storth Compiler Testing Tool (snapshot tests, ported from tsoding/b btest)\n"
+        "Usage: %s [OPTIONS]\n"
+        "OPTIONS:\n"
+        "  -a <action>      replay (default) | record | prune | disable | enable | count\n"
+        "  -alist           Print the list of actions\n"
+        "  -c <glob>        Select test cases (repeatable). Case name = file name without .st\n"
+        "  -xc <glob>       Exclude test cases (repeatable)\n"
+        "  -clist           Print the selected test cases and exit\n"
+        "  -comment <text>  Comment to store when using `-a disable`\n"
+        "  -dir <path>      Directory with the *.st files (default: .)\n"
+        "  -file <path>     JSON file with the expectations (default: " DEFAULT_JSON ", relative to -dir)\n"
+        "  -storthc <path>  Compiler to test (default: " DEFAULT_COMPILER ", relative to -dir)\n"
+        "  -I <path>        Passed to the compiler as --import_dir (default: " DEFAULT_IMPORT ")\n"
+        "  -j <n>           Parallel jobs (default: number of CPUs)\n"
+        "  -timeout <sec>   Timeout of every build and every run (default: 30)\n"
+        "  -q               Only print failures and the summary\n"
+        "  -nocolor         Disable colors\n"
+        "  -help            Print this help\n",
+        prog);
+}
+
+static void print_actions(void) {
+    printf("Available actions:\n"
+           "  replay  - Run the selected cases and compare with " DEFAULT_JSON ".\n"
+           "  record  - Run the selected cases and store their stdout and exit status.\n"
+           "  prune   - Drop rows of deleted cases and re-save the file sorted.\n"
+           "  disable - Disable the selected cases (optionally with -comment).\n"
+           "  enable  - Enable the selected cases again.\n"
+           "  count   - Print the amount of rows.\n");
+}
+
+static const char *next_arg(int argc, char **argv, int *i) {
+    if (*i + 1 >= argc) {
+        usage(stderr, argv[0]);
+        die("flag `%s` needs a value", argv[*i]);
     }
-    free(jobs);
+    return argv[++*i];
 }
 
-static job_t *jobs_for(test_db_t *db, b8 only_set, b8 only_recorded, u32 *count) {
-    u32 n = 0;
-    job_t *jobs = calloc(db->count ? db->count : 1, sizeof(*jobs));
-    for (u32 i = 0; i < db->count; i++) {
-        test_entry_t *e = &db->items[i];
-        if (only_set && e->kind != ENTRY_SET) continue;
-        if (only_recorded && e->kind != ENTRY_RECORDED) continue;
-        jobs[n].entry = e;
-        n += 1;
-    }
-    *count = n;
-    return jobs;
-}
+typedef enum { ACT_REPLAY, ACT_RECORD, ACT_PRUNE, ACT_DISABLE, ACT_ENABLE, ACT_COUNT } action_t;
 
-static void print_summary(const char *what, u32 ran, u32 failed, f64 ms, u32 threads) {
-    const char *state = failed == 0 ? col(C_BOLD_GREEN) : col(ST_COLOR_BOLD_RED);
-    printf("%s%u %s, %u failed%s", state, ran, what, failed, col(ST_COLOR_RESET));
-    printf("  %s(%.2fs, %u threads)%s\n", col(ST_COLOR_GREY), ms / 1000.0, threads, col(ST_COLOR_RESET));
-}
+int main(int argc, char **argv) {
+    action_t action = ACT_REPLAY;
+    char **sel = NULL, **excl = NULL;
+    size_t nsel = 0, nexcl = 0;
+    int list_cases = 0;
+    const char *comment = NULL, *dir = ".", *json_path = DEFAULT_JSON;
+    const char *compiler = DEFAULT_COMPILER, *import_dir = DEFAULT_IMPORT;
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    int threads = ncpu > 0 ? (int)ncpu : 1, timeout_s = 30;
+    g_color = isatty(1);
 
-static b8 record_jobs(test_db_t *db, const char *path, job_t *jobs, u32 n, u32 threads) {
-    if (n == 0) {
-        printf("record: nothing to do (no set-but-unrecorded files)\n");
-        return 1;
-    }
-    f64 t0 = now_ms();
-    u32 used = run_pool(jobs, n, threads, 1);
-
-    u32 failed = 0;
-    for (u32 i = 0; i < n; i++) {
-        job_t *j = &jobs[i];
-        if (!j->passed) {
-            failed += 1;
-            continue;
-        }
-        test_entry_t *e = (test_entry_t *)j->entry;
-        memcpy(e->sha_of_file, j->sha, SHA_RAW);
-        e->expected_status = j->status;
-        char *copy = ST_arena_push(db->arena, j->out_len + 1);
-        memcpy(copy, j->out, j->out_len);
-        copy[j->out_len] = 0;
-        e->result = copy;
-        e->result_len = j->out_len;
-        e->kind = ENTRY_RECORDED;
-    }
-    print_summary("recorded", n, failed, now_ms() - t0, used);
-    b8 saved = db_save(path, db);
-    return saved && failed == 0;
-}
-
-static b8 cmd_record(const char *path, test_db_t *db, u32 threads) {
-    u32 n;
-    job_t *jobs = jobs_for(db, 1, 0, &n);
-    b8 ok = record_jobs(db, path, jobs, n, threads);
-    jobs_free(jobs, n);
-    return ok;
-}
-
-static b8 cmd_rerecord(test_db_t *db, const char *path, const char *file_name, const char *new_cmd, u32 threads) {
-    u32 n = 0;
-    job_t *jobs;
-    if (file_name) {
-        test_entry_t *e = db_find(db, file_name);
-        if (!e) {
-            fprintf(stderr, "error: no test for %s, use -set first\n", file_name);
-            return 0;
-        }
-        if (new_cmd) e->cmd = arena_strdup(db->arena, new_cmd);
-        jobs = calloc(1, sizeof(*jobs));
-        jobs[0].entry = e;
-        n = 1;
-    } else {
-        jobs = jobs_for(db, 0, 0, &n);
-    }
-    b8 ok = record_jobs(db, path, jobs, n, threads);
-    jobs_free(jobs, n);
-    return ok;
-}
-
-static b8 cmd_verify(test_db_t *db, u32 threads) {
-    u32 n;
-    job_t *jobs = jobs_for(db, 0, 1, &n);
-
-    u32 unrecorded = 0;
-    for (u32 i = 0; i < db->count; i++)
-        if (db->items[i].kind != ENTRY_RECORDED) unrecorded += 1;
-
-    f64 t0 = now_ms();
-    u32 used = n ? run_pool(jobs, n, threads, 0) : 1;
-
-    u32 failed = 0;
-    for (u32 i = 0; i < n; i++)
-        if (!jobs[i].passed) failed += 1;
-
-    print_summary("ran", n, failed, now_ms() - t0, used);
-    if (unrecorded)
-        printf("%s%u set but not recorded, run -record%s\n", col(C_BOLD_YELLOW), unrecorded, col(ST_COLOR_RESET));
-    jobs_free(jobs, n);
-    return failed == 0;
-}
-
-static const char *resolve_test_file(ST_arena_t *a, const char *start_cwd, const char *db_dir, const char *arg) {
-    char joined[PATH_MAX * 2];
-    if (arg[0] == '/') snprintf(joined, sizeof(joined), "%s", arg);
-    else snprintf(joined, sizeof(joined), "%s/%s", start_cwd, arg);
-
-    char real[PATH_MAX];
-    if (!realpath(joined, real)) return NULL;
-
-    size_t dl = strlen(db_dir);
-    if (strncmp(real, db_dir, dl) == 0 && real[dl] == '/') return arena_strdup(a, real + dl + 1);
-    return arena_strdup(a, real);
-}
-
-static b8 cmd_set(test_db_t *db, const char *path, const char **file_names, u32 n, const char *cmd) {
-    for (u32 i = 0; i < n; i++) {
-        test_entry_t *e = db_find(db, file_names[i]);
-        if (!e) {
-            e = db_push(db, file_names[i]);
-        } else {
-            e->kind = ENTRY_SET;
-        }
-        e->cmd = arena_strdup(db->arena, cmd);
-        printf("%sset%s: %s -> `%s`\n", col(C_BOLD_CYAN), col(ST_COLOR_RESET), e->file_name, cmd);
-    }
-    return db_save(path, db);
-}
-
-static void usage(const char *prog) {
-    fprintf(stderr,
-            "usage:\n"
-            "  %s [-dir <d>] [-file <db>] [-j <n>] -set -f <file>... -cmd \"<cmd with $file>\"\n"
-            "  %s [-dir <d>] [-file <db>] [-j <n>] -record\n"
-            "  %s [-dir <d>] [-file <db>] [-j <n>] -rerecord -f <file> [cmd]\n"
-            "  %s [-dir <d>] [-file <db>] [-j <n>] -rerecord -all\n"
-            "  %s [-dir <d>] [-file <db>] [-j <n>]\n"
-            "  %s -help\n",
-            prog, prog, prog, prog, prog, prog);
-}
-
-static void help(const char *prog) {
-    printf(
-        "%s - parallel snapshot test framework\n"
-        "\n"
-        "  %s\n"
-        "      Verify all recorded tests in parallel: check the file hash, build, run\n"
-        "      the exe, and report any mismatch in exit status or output.\n"
-        "\n"
-        "  %s -set -f <file>... -cmd '<build cmd>'\n"
-        "      Register one or more files with a build command (one db write in total). $file in the cmd expands to the\n"
-        "      file name relative to the record db directory (use single quotes so the\n"
-        "      shell does not expand it). If the cmd produces <file>.exe that exe is run\n"
-        "      and its output is the snapshot, otherwise the cmd output is.\n"
-        "\n"
-        "  %s -record\n"
-        "      Build and run every set-but-unrecorded file in parallel, snapshot its\n"
-        "      exit status and stdout+stderr, and store the file hash.\n"
-        "\n"
-        "  %s -rerecord -f <file> [cmd]\n"
-        "      Rerecord one test. If cmd is given it replaces the set cmd.\n"
-        "\n"
-        "  %s -rerecord -all\n"
-        "      Rerecord every test, keeping file names and cmds.\n"
-        "\n"
-        "options (before the command):\n"
-        "  -dir <d>      chdir to <d> first\n"
-        "  -file <db>    record db to use (default %s). The tester always runs from the\n"
-        "                db's directory, so it can be started from anywhere and relative\n"
-        "                cmds like ../build/storthc keep working.\n"
-        "  -j <n>        number of worker threads (default: number of cpus)\n"
-        "  -nocolor      disable colors (also off when not a tty or NO_COLOR is set)\n"
-        "  -color        force colors\n"
-        "\n"
-        "File arguments are resolved to absolute paths and stored relative to the db\n"
-        "directory when they live under it, so the db stays portable between checkouts.\n",
-        prog, prog, prog, prog, prog, prog, RECORD_DB_PATH);
-}
-
-int main(int argc, char *argv[]) {
-    const char *db_arg = RECORD_DB_PATH;
-    u32 threads = 0;
-    i32 color_mode = -1;
-    int i = 1;
-
-    for (;;) {
-        if (i + 1 < argc && strcmp(argv[i], "-dir") == 0) {
-            if (chdir(argv[i + 1]) != 0) {
-                fprintf(stderr, "error: cannot chdir to %s\n", argv[i + 1]);
-                return 1;
-            }
-            i += 2;
-        } else if (i + 1 < argc && strcmp(argv[i], "-file") == 0) {
-            db_arg = argv[i + 1];
-            i += 2;
-        } else if (i + 1 < argc && strcmp(argv[i], "-j") == 0) {
-            threads = (u32)atoi(argv[i + 1]);
-            i += 2;
-        } else if (i < argc && strncmp(argv[i], "-j", 2) == 0 && isdigit((unsigned char)argv[i][2])) {
-            threads = (u32)atoi(argv[i] + 2);
-            i += 1;
-        } else if (i < argc && strcmp(argv[i], "-nocolor") == 0) {
-            color_mode = 0;
-            i += 1;
-        } else if (i < argc && strcmp(argv[i], "-color") == 0) {
-            color_mode = 1;
-            i += 1;
-        } else {
-            break;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-help") || !strcmp(a, "--help") || !strcmp(a, "-h")) usage(stdout, argv[0]), exit(0);
+        else if (!strcmp(a, "-alist")) print_actions(), exit(0);
+        else if (!strcmp(a, "-a")) {
+            const char *v = next_arg(argc, argv, &i);
+            if (!strcmp(v, "replay")) action = ACT_REPLAY;
+            else if (!strcmp(v, "record")) action = ACT_RECORD;
+            else if (!strcmp(v, "prune")) action = ACT_PRUNE;
+            else if (!strcmp(v, "disable")) action = ACT_DISABLE;
+            else if (!strcmp(v, "enable")) action = ACT_ENABLE;
+            else if (!strcmp(v, "count")) action = ACT_COUNT;
+            else die("unknown action `%s` (see -alist)", v);
+        } else if (!strcmp(a, "-c")) push_str(&sel, &nsel, next_arg(argc, argv, &i));
+        else if (!strcmp(a, "-xc")) push_str(&excl, &nexcl, next_arg(argc, argv, &i));
+        else if (!strcmp(a, "-clist")) list_cases = 1;
+        else if (!strcmp(a, "-comment")) comment = next_arg(argc, argv, &i);
+        else if (!strcmp(a, "-dir")) dir = next_arg(argc, argv, &i);
+        else if (!strcmp(a, "-file")) json_path = next_arg(argc, argv, &i);
+        else if (!strcmp(a, "-storthc")) compiler = next_arg(argc, argv, &i);
+        else if (!strcmp(a, "-I")) import_dir = next_arg(argc, argv, &i);
+        else if (!strcmp(a, "-j")) threads = atoi(next_arg(argc, argv, &i));
+        else if (!strcmp(a, "-timeout")) timeout_s = atoi(next_arg(argc, argv, &i));
+        else if (!strcmp(a, "-q")) g_quiet = 1;
+        else if (!strcmp(a, "-nocolor")) g_color = 0;
+        else {
+            usage(stderr, argv[0]);
+            die("unknown flag `%s`", a);
         }
     }
 
-    g_color = color_mode >= 0 ? (b8)color_mode : (isatty(STDOUT_FILENO) && getenv("NO_COLOR") == NULL);
+    if (chdir(dir) != 0) die("cannot enter directory `%s`: %s", dir, strerror(errno));
+    char cwd[PATH_MAX], rootbuf[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) die("getcwd: %s", strerror(errno));
+    const char *root = realpath(import_dir, rootbuf) ? rootbuf : cwd;
+    cfg_t cfg = {compiler, import_dir, root, cwd, timeout_s};
 
-    if (threads == 0) {
-        long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-        threads = cpus > 0 ? (u32)cpus : 1;
+    // Discover every case: all *.st files in the directory, sorted.
+    char **all = NULL;
+    size_t nall = 0;
+    DIR *d = opendir(".");
+    if (!d) die("cannot read directory `%s`: %s", cwd, strerror(errno));
+    for (struct dirent *e; (e = readdir(d));) {
+        size_t n = strlen(e->d_name);
+        if (e->d_name[0] == '.' || n < 4 || strcmp(e->d_name + n - 3, ".st") != 0) continue;
+        char *name = xstrdup(e->d_name);
+        name[n - 3] = 0;
+        push_str(&all, &nall, name);
+        free(name);
+    }
+    closedir(d);
+    qsort(all, nall, sizeof *all, str_cmp);
+
+    // Select with -c / -xc globs.
+    char **cases = NULL;
+    size_t ncases = 0;
+    for (size_t i = 0; i < nall; i++) {
+        int pick = nsel == 0 || matches_any(sel, nsel, all[i]);
+        if (pick && !matches_any(excl, nexcl, all[i])) push_str(&cases, &ncases, all[i]);
+    }
+    for (size_t k = 0; k < nsel; k++) {
+        int hit = 0;
+        for (size_t i = 0; i < nall && !hit; i++) hit = fnmatch(sel[k], all[i], 0) == 0;
+        if (!hit) die("unknown test case `%s`", sel[k]);
     }
 
-    char start_cwd[PATH_MAX];
-    if (!getcwd(start_cwd, sizeof(start_cwd))) {
-        fprintf(stderr, "error: cannot determine the current directory\n");
-        return 1;
+    if (list_cases) {
+        fprintf(stderr, "Test cases:\n");
+        for (size_t i = 0; i < ncases; i++) fprintf(stderr, "    %s\n", cases[i]);
+        return 0;
     }
 
-    char db_abs[PATH_MAX * 2];
-    if (db_arg[0] == '/') snprintf(db_abs, sizeof(db_abs), "%s", db_arg);
-    else snprintf(db_abs, sizeof(db_abs), "%s/%s", start_cwd, db_arg);
+    table_t tt = {0};
+    table_load(&tt, json_path);
 
-    char *slash = strrchr(db_abs, '/');
-    char db_dir[PATH_MAX];
-    char db_base[PATH_MAX];
-    if (slash == db_abs) {
-        snprintf(db_dir, sizeof(db_dir), "/");
-    } else {
-        char tmp[PATH_MAX * 2];
-        snprintf(tmp, sizeof(tmp), "%.*s", (int)(slash - db_abs), db_abs);
-        if (!realpath(tmp, db_dir)) {
-            fprintf(stderr, "error: record db directory %s does not exist\n", tmp);
-            return 1;
+    // Rows of deleted cases are dropped on load (and re-saved by -a prune).
+    size_t kept = 0;
+    for (size_t i = 0; i < tt.count; i++) {
+        char *src = xsprintf("%s.st", tt.items[i].name);
+        if (file_exists(src)) tt.items[kept++] = tt.items[i];
+        else fprintf(stderr, "WARNING: %s does not exist. Ignoring case `%s`...\n", src, tt.items[i].name);
+        free(src);
+    }
+    tt.count = kept;
+
+    if (action == ACT_COUNT) {
+        printf("%zu\n", tt.count);
+        return 0;
+    }
+    if (action == ACT_PRUNE) {
+        table_save(&tt, json_path);
+        return 0;
+    }
+    if (action == ACT_DISABLE || action == ACT_ENABLE) {
+        for (size_t i = 0; i < ncases; i++) {
+            row_t *r = table_find(&tt, cases[i]);
+            if (!r) r = table_add(&tt, cases[i]);
+            r->state = action == ACT_DISABLE ? STATE_DISABLED : STATE_ENABLED;
+            if (action == ACT_DISABLE && comment) row_set_str(&r->comment, comment);
+            if (!g_quiet) fprintf(stderr, "INFO: %s %s\n", action == ACT_DISABLE ? "disabling" : "enabling", cases[i]);
         }
-    }
-    snprintf(db_base, sizeof(db_base), "%s", slash + 1);
-
-    if (chdir(db_dir) != 0) {
-        fprintf(stderr, "error: cannot chdir to %s\n", db_dir);
-        return 1;
+        table_save(&tt, json_path);
+        return 0;
     }
 
-    test_db_t db;
-    b8 migrated = 0;
-    if (!db_load(db_base, &db, &migrated)) return 1;
-    if (migrated) {
-        if (!db_save(db_base, &db)) return 1;
-        fprintf(stderr, "note: converted %s to the v2 record format\n", db_base);
+    // replay / record
+    if (mkdir(GARBAGE_DIR, 0755) != 0 && errno != EEXIST) die("cannot create %s/: %s", GARBAGE_DIR, strerror(errno));
+    {
+        buf_t gi = {0};
+        buf_str(&gi, "*\n");
+        write_file(GARBAGE_DIR "/.gitignore", &gi);
+        free(gi.p);
     }
 
-    b8 ok = 0;
-    if (i >= argc) {
-        ok = cmd_verify(&db, threads);
-    } else if (strcmp(argv[i], "-set") == 0) {
-        const char *cmd = NULL;
-        const char **files = ST_arena_push(db.arena, sizeof(*files) * (size_t)(argc + 1));
-        u32 nfiles = 0;
-        b8 missing = 0;
-        for (int k = i + 1; k < argc; k++) {
-            if (strcmp(argv[k], "-f") == 0) {
-                while (k + 1 < argc && argv[k + 1][0] != '-') {
-                    k += 1;
-                    const char *resolved = resolve_test_file(db.arena, start_cwd, db_dir, argv[k]);
-                    if (!resolved) {
-                        fprintf(stderr, "error: %s does not exist\n", argv[k]);
-                        missing = 1;
-                    } else {
-                        files[nfiles++] = resolved;
-                    }
-                }
-            } else if (strcmp(argv[k], "-cmd") == 0 && k + 1 < argc) {
-                cmd = argv[++k];
+    job_t *jobs = calloc(ncases ? ncases : 1, sizeof *jobs);
+    if (!jobs) die("out of memory");
+    for (size_t i = 0; i < ncases; i++) {
+        jobs[i].name = cases[i];
+        jobs[i].row = table_find(&tt, cases[i]);
+        jobs[i].record = action == ACT_RECORD;
+    }
+
+    double t0 = now_ms();
+    run_pool(&cfg, jobs, ncases, threads);
+    double total = now_ms() - t0;
+
+    size_t counts[RES_COUNT] = {0};
+    for (size_t i = 0; i < ncases; i++) counts[jobs[i].result]++;
+
+    if (action == ACT_RECORD) {
+        for (size_t i = 0; i < ncases; i++) {
+            job_t *j = &jobs[i];
+            row_t *r = table_find(&tt, j->name);
+            if (j->result == RES_RECORDED) {
+                if (!r) r = table_add(&tt, j->name);
+                row_set_str(&r->expected_stdout, j->out.stdout_text);
+                r->expected_status = j->out.status;
+                row_set_str(&r->comment, "");
+            } else if (j->result == RES_BUILD_FAIL && !r) {
+                r = table_add(&tt, j->name);
+                row_set_str(&r->comment, "Failed to build on record");
+            } else if (j->result == RES_TIMEOUT && !r) {
+                r = table_add(&tt, j->name);
+                row_set_str(&r->comment, "Timed out on record");
             }
         }
-        if ((nfiles == 0 && !missing) || !cmd) usage(argv[0]);
-        else if (!missing) ok = cmd_set(&db, db_base, files, nfiles, cmd);
-    } else if (strcmp(argv[i], "-help") == 0) {
-        help(argv[0]);
-        ok = 1;
-    } else if (strcmp(argv[i], "-record") == 0) {
-        ok = cmd_record(db_base, &db, threads);
-    } else if (strcmp(argv[i], "-rerecord") == 0) {
-        if (i + 1 < argc && strcmp(argv[i + 1], "-all") == 0) {
-            ok = cmd_rerecord(&db, db_base, NULL, NULL, threads);
-        } else if (i + 2 < argc && strcmp(argv[i + 1], "-f") == 0) {
-            const char *resolved = resolve_test_file(db.arena, start_cwd, db_dir, argv[i + 2]);
-            if (!resolved) fprintf(stderr, "error: %s does not exist\n", argv[i + 2]);
-            else ok = cmd_rerecord(&db, db_base, resolved, i + 3 < argc ? argv[i + 3] : NULL, threads);
-        } else {
-            usage(argv[0]);
-        }
-    } else {
-        usage(argv[0]);
+        table_save(&tt, json_path);
     }
 
-    ST_arena_free(db.arena);
-    return ok ? 0 : 1;
+    size_t bad = 0;
+    for (int r = 0; r < RES_COUNT; r++)
+        if (result_is_bad((result_t)r)) bad += counts[r];
+
+    printf("\n%zu cases", ncases);
+    for (int r = 0; r < RES_COUNT; r++) {
+        if (!counts[r]) continue;
+        printf(", %s%zu %s%s", col(RESULT[r].color), counts[r], RESULT[r].desc, col(RESET));
+    }
+    printf("  %s(%.2fs, -j %d)%s\n", col(GREY), total / 1000.0, threads, col(RESET));
+
+    return action == ACT_REPLAY && bad ? 1 : 0;
 }

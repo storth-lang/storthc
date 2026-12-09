@@ -32,6 +32,7 @@ typedef struct {
     b8 has_lit_len;  // for ST_SYM_VAR: a slice initialised from a '[a, b, c]' literal
     u32 lit_len;     // ...and that literal's element count, usable by '...xs' spreads
     ST_tyexprs_t *generic_constraints;
+    ST_expr_t *const_init; // local '::' constant's initializer, for const eval
 } ST_sym_t;
 
 typedef struct {

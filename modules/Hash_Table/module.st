@@ -278,8 +278,8 @@ pub fn for_expansion(self: *Table($K, $V), body: #body) {
     }
 }
 
-#import "Allocator";
+#import "Mem";
 #import "Error";
 #import "Hash";
 #import "Array";
-#import "Logger";
+#import "Prelude";

@@ -1,6 +1,3 @@
-#import "Error";
-#import "Array";
-
 struct Vec2 {
     x: i64;
     y: i64;
@@ -46,3 +43,7 @@ pub fn main() -> i32 {
 
     return 0;
 }
+
+#import "Error";
+#import "Array";
+#import "Prelude";

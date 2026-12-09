@@ -1,8 +1,3 @@
-#import "Logger";
-#import "Array";
-#import "Allocator";
-#import "Error";
-
 pub struct Iterator {
     next : fn() -> Option($T);
 }
@@ -60,3 +55,9 @@ pub fn main() -> i32 {
     println("{} {}", doubled.count, add5(10));
     return 0;
 }
+
+#import "Prelude";
+#import "Array";
+#import "Mem";
+#import "Error";
+

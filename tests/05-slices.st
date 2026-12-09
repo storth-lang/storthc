@@ -1,5 +1,3 @@
-#import "Libc";
-
 fn sum() -> f32 {
     return 0.0;
 }
@@ -12,7 +10,10 @@ pub fn main() -> i32 {
     xs := [1.0, 3.0, 5.0];
     sum := sum(1.0, ...xs);
 
-    printf("%.2f\n", sum);
+    print("{}\n", sum);
 
     return 0;
 }
+
+#import "Prelude";
+

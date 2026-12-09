@@ -1,5 +1,3 @@
-#import "Libc";
-
 trait Ui($T) {
     fn create_window(name: string, width: i32,
                      height: i32) -> (bool, Self);
@@ -46,7 +44,10 @@ pub fn main() -> i32 {
     };
     ok, win := ui.create_window("Foo", 800, 600);
     if !ok then return 1;
-    printf("%d\n", *(cast(*i32)&win));
-    
+    print("{}\n", *(cast(*i32)&win));
+
     return 0;
 }
+
+#import "Prelude";
+

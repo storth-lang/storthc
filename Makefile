@@ -22,13 +22,9 @@ DEP := $(OBJ:.o=.d)
 
 TESTROOT := tests
 TESTBIN := $(TESTROOT)/build
-TESTSOURCES := $(shell find $(TESTROOT) -type d -name 'build' -prune -o -name '*.st' -print)
-TESTSET := $(TESTROOT)/set.sh
 TESTSRC := $(TESTROOT)/st_tester.c
-TESTOBJ := $(patsubst $(TESTROOT)/%.c,$(OBJROOT)/%.o,$(TESTSRC))
-TESTUTIL := $(addprefix $(OBJROOT)/utils/,st_arena.o st_ht.o st_process.o st_string.o platform/st_process_linux.o)
 TESTTARGET := $(BINDIR)/st_tester
-TESTCFLAGS := -std=c11 -Wall -Wextra -Wno-missing-field-initializers -I$(SRCROOT) -pthread
+TESTCFLAGS := -std=c11 -Wall -Wextra -pthread
 
 V ?= 0
 ifeq ($(V),0)
@@ -51,22 +47,14 @@ endif
 
 all: $(TARGET)
 
-test: $(TESTTARGET)
-	$< -dir ./tests
+test: $(TARGET) $(TESTTARGET)
+	$(TESTTARGET) -timeout 6000 -dir $(TESTROOT)
 
-$(TESTTARGET): $(TESTOBJ) $(TESTUTIL) $(TESTBIN) | $(BINDIR)
-	$(QUIET)printf "$(GREEN)LD$(RESET)  %s\n" "$@"
-	$(QUIET)$(CC) $(TESTCFLAGS) -o $@ $(TESTOBJ) $(TESTUTIL) $(LDLIBS) \
+$(TESTTARGET): $(TESTSRC) | $(BINDIR)
+	$(QUIET)printf "$(GREEN)CC$(RESET)  %s\n" "$@"
+	$(QUIET)$(CC) $(TESTCFLAGS) -o $@ $< \
 		&& printf "$(GREEN)build ok$(RESET)  %s\n" "$@" \
 		|| { printf "$(RED)build failed$(RESET)  %s\n" "$@"; exit 1; }
-
-$(TESTBIN): $(TESTSOURCES)
-	$(QUIET)$(TESTSET) record
-
-$(OBJROOT)/%.o: $(TESTROOT)/%.c | $(OBJROOT)
-	$(QUIET)printf "$(GREEN)CC$(RESET)  %s\n" "$@"
-	$(QUIET)$(CC) $(TESTCFLAGS) -I$(TESTROOT) -c $< -o $@ \
-		|| { printf "$(RED)failed$(RESET)  %s\n" "$@"; exit 1; }
 
 $(TARGET): $(OBJ) | $(BINDIR)
 	$(QUIET)printf "$(GREEN)LD$(RESET)  %s\n" "$@"

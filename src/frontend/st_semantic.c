@@ -187,7 +187,7 @@ static b8 ST_name_is_ignored(ST_string_t name) {
 }
 
 static void ST_declare_local_ex(ST_sema_t *se, ST_string_t name, ST_ty_t *t, u32 line, u32 col,
-                                b8 is_const) {
+                                b8 is_const, ST_expr_t *const_init) {
     b8 ignored = ST_name_is_ignored(name);
     if (!ignored) {
         ST_sym_t *prev = ST_sym_find_in(&se->scope->table, name);
@@ -200,11 +200,12 @@ static void ST_declare_local_ex(ST_sema_t *se, ST_string_t name, ST_ty_t *t, u32
     }
     ST_sym_t *sym = ST_sym_new(se, ST_SYM_VAR, name, NULL, t, line, col);
     sym->is_const = is_const;
+    sym->const_init = is_const ? const_init : NULL;
     ST_sym_insert(se, &se->scope->table, sym);
 }
 
 static void ST_declare_local(ST_sema_t *se, ST_string_t name, ST_ty_t *t, u32 line, u32 col) {
-    ST_declare_local_ex(se, name, t, line, col, 0);
+    ST_declare_local_ex(se, name, t, line, col, 0, NULL);
 }
 
 static const char *ST_tstr(ST_sema_t *se, ST_ty_t *t) {
@@ -457,6 +458,12 @@ b8 ST_const_eval(ST_sema_t *se, ST_expr_t *e, i64 *out) {
         return 1;
         case ST_EX_IDENT: {
             ST_sym_t *sym = ST_sym_find(se, e->name);
+            if (sym && sym->kind == ST_SYM_VAR && sym->is_const && sym->const_init) {
+                ST_const_depth++;
+                b8 ok = ST_const_eval(se, sym->const_init, out);
+                ST_const_depth--;
+                return ok;
+            }
             if (!sym || sym->kind != ST_SYM_CONST || !sym->decl)
                 return 0;
             ST_const_depth++;
@@ -1438,7 +1445,8 @@ static ST_ty_t *ST_resolve_tyexpr_raw(ST_sema_t *se, ST_tyexpr_t *te) {
 
 static ST_ty_t *ST_resolve_tyexpr(ST_sema_t *se, ST_tyexpr_t *te) {
     ST_ty_t *t = ST_resolve_tyexpr_raw(se, te);
-    if (te && t && se->stamp_tyexprs)
+    if (te && t && (se->stamp_tyexprs ||
+                    (te->kind == ST_TE_ARRAY && te->count_expr && !se->generic_bindings)))
         te->resolved = t;
     return t;
 }
@@ -7648,7 +7656,7 @@ static void ST_check_decl_stmt(ST_sema_t *se, ST_stmt_t *s) {
                           ST_sv_args(s->decl.name));
     }
 
-    ST_declare_local_ex(se, s->decl.name, t, s->line, s->col, s->decl.is_const);
+    ST_declare_local_ex(se, s->decl.name, t, s->line, s->col, s->decl.is_const, s->decl.init);
     if (t && t->kind == ST_TY_SLICE && s->decl.init && s->decl.init->kind == ST_EX_STRUCT_LIT &&
         s->decl.init->struct_lit.is_bracket_lit) {
         ST_sym_t *lsym = ST_sym_find_in(&se->scope->table, s->decl.name);

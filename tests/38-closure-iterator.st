@@ -1,8 +1,3 @@
-#import "Logger";
-#import "Array";
-#import "Allocator";
-#import "Error";
-
 pub struct Iter {
     next: fn() -> Option($T);
 }
@@ -31,3 +26,9 @@ pub fn main() -> i32 {
     }
     return 0;
 }
+
+#import "Prelude";
+#import "Array";
+#import "Mem";
+#import "Error";
+

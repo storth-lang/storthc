@@ -1,9 +1,106 @@
-pub fn to_string(arr: [..]char) -> string {
-    return string {
-        ptr = &arr.items[0],
-        len = arr.count,
-    };
+/*
+                           String Module : 2026-12-08
+This is strorth string module that contains a set of useful functions
+that will aid you in converting to string and checking ends and what
+not. Strings are essential primitive data types so here is the entire
+list of functions and what they do with each examples.
+
+@def: string is a primitive type which is a fat struct with a pointer
+to a character and a length acting as a string view. The internal
+representation of string type is as follows:
+    struct string {
+       ptr: *char;
+       len: i64;
+    }
+
+@builtin: By default if you want to slice a string and get a new viewq
+you can use the range operator '..' in the string. And to make it
+inclusive you can use '..=' operator.
+@example:
+    str := "Hello, world";
+    hello := str[0..5];
+    foo := str[..5];
+    bar := "Bar Boba"[4..];
+
+@func: pub fn to_string(arr: []char) -> string;
+@note: the to_string accepts either an array of characters and then
+converts them into a string. since this function accepts a slice passing
+a dynamic array of characters is also valid.
+@example:
+    xs := ['h', 'e', 'l', 'l', 'o'];
+    str := to_string(xs);
+
+@func: pub fn to_string(arr: *char) -> string;
+@note: the to_string accepts a c string which is a character pointer and
+that obviously null terminated and converts that into a string.
+@example:
+    xs := readline("> ");
+    str := to_string(xs);
+
+    extern fn readline(c: *char) -> *char;
+
+@func: pub fn to_cstring(arr: string) -> *char;
+@note: the to_cstring accepts a storth string then converts into a c
+string the reason we have this function instead of doing str.ptr in some
+senarios is that by default string will be passed as char* in a c
+string function however when havijg c string in variadic since we do
+not in c know the type you should pass it as a to_cstring();
+@example:
+    str := "Hello world";
+    printf("%s\n", to_cstring(str));
+
+@func: pub fn contains(s: string, c: char) -> bool;
+@note: the contains function checks if a character exists with in the
+string it return a success(i.e. true) other wise it returns false.
+@example:
+xs := contains("Fl Bar", 'l');
+if xs {
+   //condition
 }
+
+// TASK(20261208-153829): make 'ends_with' accept a constained type of char[] and string
+@func: pub fn ends_with(buf: []char, str: string) -> bool;
+@note: This function will iterate over the entire buffer and check if
+the last view of it is identical to str.
+@example:
+    xs := ['h', 'e', 'l', 'l', 'o'];
+    cond := ends_with(xs, "lo");
+    if cond {
+       //condition
+    }
+
+// TASK(20261208-155236): Leaks memory internally make use of temp allocator or sth.
+@func: pub fn format(fmt: string, args: $T...) -> string;
+@note: This function will accept a format specifier string with % and
+replaces the args in place similar to how sprintf from c does it.
+@example:
+    struct Person {
+        name: string;
+        age: u32;
+    }
+
+    person: Person = {"aboba", 33};
+    xs := format("This is % int % struct", 55, person);
+
+@func: pub fn split(str: string, c: $T(u8, char)) -> (string, string);
+@note: This function accepts a separator that is a either a character
+or a u8 from which we see up until we find that char and slice the
+original string with out modifying it.
+@example:
+    hello, world := split("Hello, World-Foo", ',');
+    foo: string;
+    world, foo = split(world, '-');
+
+@func: pub fn split(xs: *string, n: char) -> string;
+@note: This function accepts a separator that is a either a character
+or a u8 from which we see up until we find that char and slice the
+original string and modifying it.
+@example:
+    hello, world := split("Hello, World-Foo", ',');
+    foo := split(&world, '-');
+
+// TASK(20261208-160535): Document string builder.
+*/
 
 pub fn to_string(arr: []char) -> string {
     return string {
@@ -11,7 +108,6 @@ pub fn to_string(arr: []char) -> string {
         len = arr.len,
     };
 }
-
 
 pub fn to_string(arr: *char) -> string {
     return string {
@@ -41,50 +137,8 @@ pub fn ends_with(buf: []char, str: string) -> bool {
             continue;
         } else { return false; }
     }
-    
+
     return true;
-}
-
-pub fn chop_left(xs: string, n: i64) -> (string, string) {
-    if n > xs.len { n = xs.len; }
-    new_str := string { ptr = xs.ptr, len = n };
-    old_str := string { ptr = xs.ptr + n, len = xs.len - n };
-    return new_str, old_str;
-}
-
-pub fn chop_left(xs: *string, n: i64) -> string {
-    if n > xs.len { n = xs.len; }
-    new_str := string { ptr = xs.ptr, len = n };
-    xs.ptr = xs.ptr + n;
-    xs.len -= n;
-    return new_str;
-}
-
-pub fn chop_by_delimiter(str: string, c: char) -> (string, string) {
-    i : i64 = 0;
-    while str.len > i and str.ptr[i] != c {
-        i += 1;
-    }
-
-    new_str, old_str := chop_left(str, i);
-    chop_left(&old_str, 1);
-    return new_str, old_str;
-}
-
-pub fn chop_by_delimiter(str: *string, c: char) -> string {
-    i : i64 = 0;
-    while str.len > i and str.ptr[i] != c {
-        i += 1;
-    }
-
-    new_str := chop_left(str, i);
-    chop_left(str, 1);
-    return new_str;
-}
-
-fn format_sink(s: *void, p: *char, n: u64) {
-    sb := cast(*String_Builder) s;
-    sb.add_to_builder(string { ptr = p, len = n });
 }
 
 pub fn format(fmt: string, args: $T...) -> string {
@@ -93,8 +147,29 @@ pub fn format(fmt: string, args: $T...) -> string {
     return sb.to_string();
 }
 
+pub fn split(str: string, c: $T(u8, char)) -> (string, string) {
+    i : i64 = 0;
+    while i < str.len and str[i] != cast(char)c {
+        i += 1;
+    }
+    new := str[..i];
+    rest := str[i+1..];
+    return new, rest;
+}
+
+pub fn split(xs: *string, n: i64) -> string {
+    if n > xs.len { n = xs.len; }
+    new_str := *xs;
+    *xs = string {
+        ptr = xs.ptr + n,
+        len = xs.len - n,
+    };
+    return new_str[..n];
+}
+
 #load "String_Builder.st";
 
+#import "Array";
 #import "Libc";
 #import "Mem";
 #import "Prelude";

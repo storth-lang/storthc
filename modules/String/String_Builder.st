@@ -51,7 +51,7 @@ pub impl String_Builder {
         self.add_to_builder(str);
         self.add_to_builder(...args);
     }
-    
+
     fn to_string(self: Self) -> string {
         return string {
             ptr = self.data,
@@ -66,4 +66,9 @@ pub impl String_Builder {
     fn format(self: *Self, fmt: string, args: $T...) {
         format_to(self, format_sink, fmt, ...args);
     }
+}
+
+fn format_sink(s: *void, p: *char, n: u64) {
+    sb := cast(*String_Builder) s;
+    sb.add_to_builder(string { ptr = p, len = n });
 }

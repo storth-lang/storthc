@@ -1,3 +1,28 @@
+2026-12-09
+- New module `Bnf`: reads a BNF grammar and runs it over input (`<name> ::= <a> "lit" | 'lit' | ;`, `//` comments,
+  empty alternatives). No callbacks: every stage is a state machine the caller owns and pulls from, and each pull
+  returns an `Option`. `bnf_lex_next(&lx)` gives `Option(Bnf_Token)`, `bnf_parse_next(&p)` gives
+  `Option(Bnf_Rule_Info)` (rule number, name, source position, line, col, alternative count) as each rule is read,
+  and `bnf_run_next(&r)` gives `Option(Bnf_Span)` (rule number, alternative, start, end) as each rule is recognized.
+  Rules are numbered in the order written and that number ties the three together, so a caller can capture it and
+  map it to the name. `bnf_find_rule` returns `Option(i64)`.
+- One shot helpers drain the machines: `bnf_parse(src)` and `bnf_tokenize(src)` return a `Result` with a
+  `Bnf_Diag` (error, line, col, text) on failure, `bnf_run` returns `Option(Bnf_Match)`, `bnf_match` returns bool.
+- A different notation is a different tokenizer state machine: a `fn(lx: *Bnf_Lexer)` doing one transition per
+  call that the caller runs in its own loop with `bnf_cur`, `bnf_mark`, `bnf_advance`, `bnf_emit`, `bnf_take`,
+  `bnf_fail` and `bnf_finish`, then feeds the tokens to `bnf_parse_tokens`. `bnf_default_step`
+  (modules/Bnf/machine.st) is the built in machine and the template to copy.
+- The recognizer is Earley, so left recursion, ambiguity and empty rules all work. Errors are returned, never
+  `log_error`, which exits the process.
+2026:12:08
+- Test framework rewritten, ported from tsoding/b's btest. `tests/st_tester.c` is now one self contained C file (no
+  dependency on `src/`) and the opaque `record.sth` blob is replaced by the readable `tests/tests.json` (case,
+  expected_stdout, expected_status, state, comment). Actions: `-a replay|record|prune|disable|enable|count`, glob
+  selection with `-c` / `-xc`, `-j` for parallel jobs, `-timeout`, `-q`. Details in `tests/NOTES.txt`.
+- `tests/set.sh` is gone: a new test is just a new `tests/<case>.st`, snapshot it with
+  `build/st_tester -dir tests -a record -c <case>`. `make test` now builds storthc first.
+- Output is normalized (ANSI stripped, absolute paths replaced by `<tests>` / `<root>`), so snapshots are portable.
+
 2026:12:03
 - Operator overloading with `fn operator op()` is now a feature. It is C++ style operator overloading where an operator can be defined with in a struct or outside.
 - Add a bunch of modules to make things easy.
