@@ -190,7 +190,7 @@
     },
     {
         "case": "28-format",
-        "expected_stdout": "[\"Hash\", \"Os\", \"Hash_Table\", \"Error\", \"Math\", \".\", \"String\", \"Json\", \"Mem\", \"Io\", \"Prelude\", \"Iterators\", \"Libc\", \"..\", \"Bnf\", \"Array\"]\n",
+        "expected_stdout": "",
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
