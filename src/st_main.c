@@ -731,12 +731,12 @@ int main(int argc, char **argv) {
 #endif
     cli_rest(run, "Extra flags passed through to the linker (after a lone '-')", &run_ldflags);
 
+    command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
 #ifdef ST_BIND_GENERATOR
     char *src_bind  = NULL;
     char *out_bind  = NULL;
     strings_t clang_flags = {0};
 
-    command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
     cli_positional(bind, "source", "Storth source file", &src_bind, true);
     cli_create_flag_string(bind, "output", "Output to storth path (.st)", &out_bind);
     cli_alias(bind, "output", 'o');
