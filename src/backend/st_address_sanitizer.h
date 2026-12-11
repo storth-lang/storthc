@@ -8,6 +8,6 @@
 #include "../utils/st_srcmap.h"
 
 b8 ST_asan_instrument(ST_arena_t *arena, ST_program_t *prog, ST_srcmap_t *srcs);
-void ST_asan_write_runtime_asm(FILE *out, b8 use_fasm);
+void ST_asan_write_runtime_asm(FILE *out);
 
 #endif

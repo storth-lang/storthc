@@ -10437,6 +10437,7 @@ static void ST_sema_default_types(ST_sema_t *se, ST_program_t *prog) {
             case ST_DE_EXTERN_FN:
             ST_forrange(0, d->extern_fn.sig.params.count)
                 ST_default_expr(se, d->extern_fn.sig.params.items[i].def);
+            break;
             case ST_DE_STRUCT:
             case ST_DE_ENUM:
             case ST_DE_TAG_UNION:

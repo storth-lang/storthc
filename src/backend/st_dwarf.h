@@ -67,6 +67,5 @@ void ST_dbg_add_global(ST_arena_t *arena, ST_dbg_info_t *info, ST_string_t name,
 
 void ST_dwarf_emit(FILE *out, ST_dbg_info_t *info, const char *comp_dir);
 void ST_dwarf_emit_nasm_asan_lines(FILE *out, ST_dbg_info_t *info);
-void ST_dwarf_emit_fasm_asan_lines(FILE *out, ST_dbg_info_t *info);
 
 #endif

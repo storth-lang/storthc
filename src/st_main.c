@@ -21,9 +21,6 @@
 #include "backend/st_address_sanitizer.h"
 #include "backend/st_dwarf.h"
 #include "backend/st_nasm.h"
-#ifndef _WIN32
-#include "backend/st_fasm.h"
-#endif
 #include "frontend/st_lexer.h"
 #include "frontend/st_load.h"
 #include "frontend/st_module.h"
@@ -199,16 +196,11 @@ static char *st_default_exe_name(ST_arena_t *arena, const char *path) {
     return out;
 }
 
-static void st_append_assemble(ST_procs_t *procs, const char *asm_path, const char *obj_path,
-                               b8 use_fasm) {
+static void st_append_assemble(ST_procs_t *procs, const char *asm_path, const char *obj_path) {
 #ifdef _WIN32
-    ST_unused(use_fasm);
     ST_append_process(procs, "nasm", "-f", "win64", "-O1", asm_path, "-o", obj_path);
 #else
-    if (use_fasm)
-        ST_append_process(procs, "fasm", asm_path, obj_path);
-    else
-        ST_append_process(procs, "nasm", "-f", "elf64", "-O1", asm_path, "-o", obj_path);
+    ST_append_process(procs, "nasm", "-f", "elf64", "-O1", asm_path, "-o", obj_path);
 #endif
 }
 
@@ -282,26 +274,6 @@ static void st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out
     ST_append_process_opt(procs, opt);
 }
 
-static b8 st_generate_asm(FILE *f, ST_ir_module_t *mod, ST_string_t src, ST_string_t file,
-                          b8 want_debug, b8 use_fasm, ST_dbg_info_t *dbg) {
-#ifdef _WIN32
-    ST_unused(use_fasm);
-    ST_unused(dbg);
-    return ST_nasm_generate(f, mod, src, file, 1, want_debug);
-#else
-    if (use_fasm)
-        return ST_fasm_generate(f, mod, src, file, 1, want_debug ? dbg : NULL);
-    return ST_nasm_generate(f, mod, src, file, 1, want_debug);
-#endif
-}
-
-#ifndef _WIN32
-static void st_emit_debug(FILE *f, ST_dbg_info_t *dbg, b8 use_fasm) {
-    if (use_fasm)
-        ST_dwarf_emit_fasm_asan_lines(f, dbg);
-}
-#endif
-
 static void st_print_summary(double t_frontend, double t_middle, double t_backend_write,
                              double t_assemble, double t_link) {
     double total = t_frontend + t_middle + t_backend_write + t_assemble + t_link;
@@ -368,7 +340,7 @@ static bool g_no_opt = false, g_opt_stats = false;
 
 static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, const char *output,
                      strings_t *ldflags, strings_t *import_dirs, i32 *run_exit_code, b8 no_debug,
-                     b8 use_fasm, b8 quiet) {
+                     b8 quiet) {
     ST_procs_t procs;
     ST_procs_init(arena, &procs);
     b8 ok = 0;
@@ -411,16 +383,6 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         goto done;
     }
     ST_TIME_MARK(&t_frontend);
-
-    {
-        ST_decl_t *fasm_const = ST_decl_new(arena, ST_DE_CONST, 0, 0);
-        fasm_const->name = ST_cstr_to_str("FASM");
-        fasm_const->is_pub = 1;
-        ST_expr_t *fasm_val = ST_expr_new(arena, ST_EX_BOOL, 0, 0);
-        fasm_val->ival = use_fasm ? 1 : 0;
-        fasm_const->const_.value = fasm_val;
-        ST_da_append_arena(arena, &prog.decls, fasm_const);
-    }
 
 #ifndef _WIN32
     if (!ST_asan_instrument(arena, &prog, &srcs)) {
@@ -530,20 +492,17 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
                                                   : st_temp_unique(arena, "storthc_build", ".asm");
     if (stage != ST_STAGE_ASM)
         tmp_asm = asm_path;
-    ST_dbg_info_t dbg = {0};
     FILE *f = fopen(asm_path, "wb");
     if (!f) {
         st_error("could not open '%s' for writing", asm_path);
         goto done;
     }
 
-    b8 asm_ok = st_generate_asm(f, &mod, src, file, want_debug, use_fasm, &dbg);
+    b8 asm_ok = ST_nasm_generate(f, &mod, src, file, 1, want_debug);
     ST_TIME_MARK(&t_backend_write);
 #ifndef _WIN32
     if (asm_ok) {
-        ST_asan_write_runtime_asm(f, use_fasm);
-        ST_TIME_MARK(&t_backend_write);
-        st_emit_debug(f, &dbg, use_fasm);
+        ST_asan_write_runtime_asm(f);
         ST_TIME_MARK(&t_backend_write);
     }
 #endif
@@ -562,7 +521,7 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
     if (stage != ST_STAGE_OBJ)
         tmp_obj = obj_path;
 
-    st_append_assemble(&procs, asm_path, obj_path, use_fasm);
+    st_append_assemble(&procs, asm_path, obj_path);
     if (!st_run_step(&procs, "assembling"))
         goto done;
     ST_TIME_MARK(&t_assemble);
@@ -659,7 +618,7 @@ int main(int argc, char **argv) {
     command_t *build_obj = cli_command(build, "obj", "Assemble to an object file (default: test.o)");
     command_t *build_exe = cli_command(build, "exe", "Link a final executable (default: test)");
 
-    bool no_debug = false, use_fasm = false, quiet = false;
+    bool no_debug = false, quiet = false;
     strings_t import_dirs = {0};
     const char *nodebug_desc =
         "Skip per-instruction debug-info collection during codegen (faster "
@@ -669,9 +628,6 @@ int main(int argc, char **argv) {
     const char *import_dir_desc =
         "Add a directory to search for '#import' modules. Relative paths are resolved against "
         "the current working directory.";
-#ifndef _WIN32
-    const char *fasm_desc = "Use the FASM backend instead of nasm";
-#endif
 
     char *src_asm = NULL, *out_asm = NULL;
     cli_positional(build_asm, "source", "Storth source file", &src_asm, true);
@@ -682,9 +638,6 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(build_asm, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(build_asm, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build_asm, "import_dir", import_dir_desc, &import_dirs);
-#ifndef _WIN32
-    cli_create_flag_bool(build_asm, "fasm", fasm_desc, &use_fasm);
-#endif
 
     char *src_obj = NULL, *out_obj = NULL;
     cli_positional(build_obj, "source", "Storth source file", &src_obj, true);
@@ -695,9 +648,6 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(build_obj, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(build_obj, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build_obj, "import_dir", import_dir_desc, &import_dirs);
-#ifndef _WIN32
-    cli_create_flag_bool(build_obj, "fasm", fasm_desc, &use_fasm);
-#endif
 
     char *src_exe = NULL, *out_exe = NULL;
     strings_t exe_ldflags = {0};
@@ -709,9 +659,6 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(build_exe, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(build_exe, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build_exe, "import_dir", import_dir_desc, &import_dirs);
-#ifndef _WIN32
-    cli_create_flag_bool(build_exe, "fasm", fasm_desc, &use_fasm);
-#endif
     cli_rest(build_exe, "Extra flags passed through to the linker (after a lone '-')",
              &exe_ldflags);
 
@@ -726,17 +673,14 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(run, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(run, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(run, "import_dir", import_dir_desc, &import_dirs);
-#ifndef _WIN32
-    cli_create_flag_bool(run, "fasm", fasm_desc, &use_fasm);
-#endif
     cli_rest(run, "Extra flags passed through to the linker (after a lone '-')", &run_ldflags);
 
+    command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
 #ifdef ST_BIND_GENERATOR
     char *src_bind  = NULL;
     char *out_bind  = NULL;
     strings_t clang_flags = {0};
 
-    command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
     cli_positional(bind, "source", "Storth source file", &src_bind, true);
     cli_create_flag_string(bind, "output", "Output to storth path (.st)", &out_bind);
     cli_alias(bind, "output", 'o');
@@ -764,23 +708,23 @@ int main(int argc, char **argv) {
         st_print_version();
         ok = 1;
     } else if (active == dump_tokens)
-        ok = st_compile(arena, src_tokens, ST_STAGE_TOKENS, NULL, NULL, NULL, NULL, 0, 0, 0);
+        ok = st_compile(arena, src_tokens, ST_STAGE_TOKENS, NULL, NULL, NULL, NULL, 0, 0);
     else if (active == dump_ast)
-        ok = st_compile(arena, src_ast, ST_STAGE_AST, NULL, NULL, NULL, NULL, 0, 0, 0);
+        ok = st_compile(arena, src_ast, ST_STAGE_AST, NULL, NULL, NULL, NULL, 0, 0);
     else if (active == dump_ir)
-        ok = st_compile(arena, src_ir, ST_STAGE_IR, NULL, NULL, NULL, NULL, 0, 0, 0);
+        ok = st_compile(arena, src_ir, ST_STAGE_IR, NULL, NULL, NULL, NULL, 0, 0);
     else if (active == build_asm)
         ok = st_compile(arena, src_asm, ST_STAGE_ASM, out_asm, NULL, &import_dirs, NULL, no_debug,
-                        use_fasm, quiet);
+                        quiet);
     else if (active == build_obj)
         ok = st_compile(arena, src_obj, ST_STAGE_OBJ, out_obj, NULL, &import_dirs, NULL, no_debug,
-                        use_fasm, quiet);
+                        quiet);
     else if (active == build_exe)
         ok = st_compile(arena, src_exe, ST_STAGE_EXE, out_exe, &exe_ldflags, &import_dirs, NULL,
-                        no_debug, use_fasm, quiet);
+                        no_debug, quiet);
     else if (active == run)
         ok = st_compile(arena, src_run, ST_STAGE_RUN, out_run, &run_ldflags, &import_dirs,
-                        &run_exit_code, no_debug, use_fasm, quiet);
+                        &run_exit_code, no_debug, quiet);
 
     else if (active == bind) {
 #if ST_BIND_GENERATOR
