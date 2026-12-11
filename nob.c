@@ -7,19 +7,34 @@
 #define SRC "./src"
 #define BUILD  "./build"
 #define TARGET "storthc"
+#define CONFIG "config.h"
 
-// TODO: Add parallel build
-// TODO: Add unified macros for build, bind gen and more
+#define STORTHC_VERSION_MAJOR 0
+#define STORTHC_VERSION_MINOR 2
+#define STORTHC_VERSION_PATCH 1
+
 typedef struct {
-    bool release, debug;
+    const char **items;
+    size_t count, capacity;
+    bool enabled;
+} Macro_t;
+
+typedef struct {
+    bool release, debug, main_rebuild;
+    Macro_t macros;
     bool obj, src;
     File_Paths others;
 } Option_t;
 
-void compiler_set(Cmd *cmd, bool release, bool debug) {
+void compiler_set(Cmd *cmd, bool release, bool debug, Macro_t macros) {
     cmd->count = 0;
     cmd_append(cmd, "clang");
     cmd_append(cmd, "-std=c11");
+    if (macros.items && macros.enabled) {
+        for(size_t  i = 0; i < macros.count; ++i) {
+            cmd_append(cmd, macros.items[i]);
+        }
+    }
     if (release) cmd_append(cmd, "-O3");
     cmd_append(cmd, "-I"SRC);
     cmd_append(cmd, "-Wall");
@@ -32,17 +47,21 @@ void compiler_set(Cmd *cmd, bool release, bool debug) {
 
 bool add_file_for_build(Cmd *cmd, const char *input_path,
         const char *output_path, Option_t option) {
-    compiler_set(cmd, option.release, option.debug);
+    compiler_set(cmd, option.release, option.debug, option.macros);
     const char *in = input_path;
+    // note: this is for when we are building the exe
+    // TODO: Better not fiddle with input path and make it part of the option
     if (option.src) in  = temp_sprintf("%s/%s", SRC, input_path);
     char *out = temp_sprintf("%s/%s", BUILD, output_path);
-    int err = nob_needs_rebuild1(out, in);
-
-    if (err < 0) { exit(1); }
-    if (!err) {
-        nob_log(NOB_INFO, "%s does not need rebuild skipping.", in);
-        return true;
+    if(input_path && !option.main_rebuild) {
+        int err = nob_needs_rebuild1(out, in);
+        if (err < 0) { exit(1); }
+        if (!err) {
+            nob_log(NOB_INFO, "%s does not need rebuild skipping.", in);
+            return true;
+        }
     }
+
     if (option.obj) cmd_append(cmd, "-c");
 
     if (in) cmd_append(cmd, in);
@@ -58,18 +77,69 @@ bool add_file_for_build(Cmd *cmd, const char *input_path,
     return nob_cmd_run(cmd);
 }
 
+const char *git_hash(Cmd *cmd, String_Builder *sb) {
+    String_View sv = {0};
+    cmd_append(cmd, "git");
+    cmd_append(cmd, "rev-parse");
+    cmd_append(cmd, "HEAD");
+    const char *config_path = temp_sprintf("%s/%s", BUILD, CONFIG);
+    if (!cmd_run(cmd, .stdout_path = config_path)) return NULL;
+    if (!read_entire_file(config_path, sb)) return NULL;
+    while (sb->count > 0 &&
+           (sb->items[sb->count - 1] == '\n' ||
+            sb->items[sb->count - 1] == '\r' ||
+            sb->items[sb->count - 1] == '\0')) {
+        sb->count--;
+    }
+
+    sb_append_null(sb);
+    if (!nob_delete_file(config_path)) return NULL;
+    return sb->items;
+}
+
+void add_int_macro_to_build(Macro_t *m, const char *macro_name,
+        int macro_value) {
+    const char *macro = temp_sprintf("-D%s=%d", macro_name, macro_value);
+    da_append(m, macro);
+}
+void add_str_macro_to_build(Macro_t *m, const char *macro_name,
+        const char *macro_value) {
+    const char *macro = temp_sprintf("-D%s=\"%s\"", macro_name, macro_value);
+    da_append(m, macro);
+}
+
 int main(int argc, char **argv) {
     GO_REBUILD_URSELF(argc, argv);
-    if (!nob_mkdir_if_not_exists(BUILD)) goto err;
-
+    if (!mkdir_if_not_exists(BUILD)) goto err;
     Cmd cmd = {0};
+    String_Builder sb = {0};
+
+    // NOTE: default configuration
+    const char *hash = git_hash(&cmd, &sb);
+    static int bind_generator = 0;
+    static int stack_size = 256 * 1024 * 1024;
+    const char *dynamic_linker_path = "/usr/lib64/ld-linux-x86-64.so.2";
+    const char *libc_library_path = "/usr/lib";
+
     Option_t opt = {
         .debug  = true,
+        .main_rebuild = false,
         .src = true,
         .obj  = true,
         .release = false,
-        .others = NULL,
+        .others = {0},
+        .macros = {0},
     };
+
+    add_str_macro_to_build(&opt.macros, "STORTHC_GIT_HASH", hash);
+    add_str_macro_to_build(&opt.macros, "ST_DYNAMIC_LINKER_PATH", dynamic_linker_path);
+    add_str_macro_to_build(&opt.macros, "ST_LIBC_LIBRARY_PATH", libc_library_path);
+
+    add_int_macro_to_build(&opt.macros, "STORTHC_VERSION_MAJOR", STORTHC_VERSION_MAJOR);
+    add_int_macro_to_build(&opt.macros, "STORTHC_VERSION_MINOR", STORTHC_VERSION_MINOR);
+    add_int_macro_to_build(&opt.macros, "STORTHC_VERSION_PATCH", STORTHC_VERSION_PATCH);
+    add_int_macro_to_build(&opt.macros, "ST_STACK_SIZE", stack_size);
+    add_int_macro_to_build(&opt.macros, "ST_BIND_GENERATOR", bind_generator);
 
     if (!add_file_for_build(&cmd, "frontend/st_ast.c", "st_ast.o", opt)) goto err;
     if (!add_file_for_build(&cmd, "frontend/st_lexer.c", "st_lexer.o", opt)) goto err;
@@ -111,14 +181,16 @@ int main(int argc, char **argv) {
     if (!add_file_for_build(&cmd, "backend/st_fasm_x86_64_linux.c", "st_fasm.o", opt)) goto err;
 #endif
 
-    const char *main_obj = "st_main.o";
-    if (!add_file_for_build(&cmd, "st_main.c", main_obj, opt)) goto err;
+    opt.macros.enabled = true;
+    opt.main_rebuild = true;
+    if (!add_file_for_build(&cmd, "st_main.c", "st_main.o", opt)) goto err;
 
     Nob_File_Paths files = {0};
     if (!nob_read_entire_dir(BUILD, &files)) goto err;
     for (int i = 0; i < files.count; ++i) {
         if (strcmp("..", files.items[i]) == 0) continue;
         if (strcmp(".", files.items[i]) == 0) continue;
+        if (strcmp(TARGET, files.items[i]) == 0) continue;
         da_append(&opt.others,
                 temp_sprintf("%s/%s", BUILD,files.items[i]));
     }
@@ -134,3 +206,8 @@ int main(int argc, char **argv) {
 err:
     return 1;
 }
+// TASK(20261211-044055): Add parallel build
+// TASK(20261211-044057): Add unified macros for build, bind gen and more
+// TASK(20261211-044058): Add command line flags for build
+// option and install option
+// TASK(20261211-044142): Get rid of fasm
