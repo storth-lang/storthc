@@ -1247,6 +1247,7 @@ static b8 ST_nasm_generate_linux(FILE *out, ST_ir_module_t *m, ST_string_t src, 
         ST_ir_fn_t *main_fn = ST_ir_module_find_fn(m, ST_cstr_to_str("main"));
         b8 main_wants_args = main_fn && main_fn->ty && main_fn->ty->params.count == 1;
 
+        fprintf(out, "\nextern exit\n");
         fprintf(out, "\nglobal _start\n");
         fprintf(out, "\n_start:\n");
         if (main_wants_args) {
@@ -1282,8 +1283,9 @@ static b8 ST_nasm_generate_linux(FILE *out, ST_ir_module_t *m, ST_string_t src, 
         }
         fprintf(out, "      call main\n");
         fprintf(out, "      mov rdi, rax\n");
-        fprintf(out, "      mov rax, 60\n");
-        fprintf(out, "      syscall\n");
+        fprintf(out, "      and rsp, -16\n");
+        fprintf(out, "      call exit wrt ..plt\n");
+        fprintf(out, "      hlt\n");
     }
     return 1;
 }
