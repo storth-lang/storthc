@@ -1,5 +1,5 @@
 # Packaging and musl part of my source code
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 100
-- TAGS:
+- TAGS: musl

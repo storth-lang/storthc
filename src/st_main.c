@@ -769,3 +769,5 @@ done:
         return run_exit_code;
     return ok ? 0 : 1;
 }
+
+// TASK(20261211-190302): Make musl part of my main compiler runtime

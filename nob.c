@@ -9,6 +9,7 @@
 #define TARGET "storthc"
 #define CONFIG "config.h"
 #define TEST_TARGET "st_tester"
+#define MUSL_PATH "vendor/musl-1.2.6.tar.gz"
 
 #define STORTHC_VERSION_MAJOR 0
 #define STORTHC_VERSION_MINOR 2
@@ -17,6 +18,7 @@
 #define PREFIX(usr) temp_sprintf("%s/%s", (usr), ".local")
 #define INSTALL_DIR "bin"
 #define MODULES_DIR "modules"
+static const char *CC = "cc";
 
 typedef struct {
     const char **items;
@@ -61,9 +63,59 @@ defer:
     return result;
 }
 
+bool unpack_and_build_musl(Cmd *cmd) {
+    bool ok = false;
+
+    const char *start = nob_get_current_dir_temp();
+    if (!start) return false;
+
+    const char *archive = nob_path_name(MUSL_PATH);
+    const char *suffix = ".tar.gz";
+    size_t len = strlen(archive), n = strlen(suffix);
+    if (len <= n || strcmp(archive + len - n, suffix) != 0) {
+        nob_log(NOB_ERROR, "unexpected musl archive name: %s", archive);
+        return false;
+    }
+
+    const char *src_dir   = temp_sprintf("%s/%s/%.*s", start, BUILD, (int)(len - n), archive);
+    const char *build_dir = temp_sprintf("%s/%s/musl-build", start, BUILD);
+    const char *prefix    = temp_sprintf("%s/root", build_dir);
+
+    if (nob_file_exists(prefix) == 1) {
+        nob_log(NOB_INFO, "musl already built at %s, skipping", prefix);
+        return true;
+    }
+
+    if (nob_file_exists(src_dir) == 1) {
+        nob_log(NOB_INFO, "%s exists, skipping extraction", src_dir);
+    } else {
+        cmd_append(cmd, "tar", "xpf", MUSL_PATH, "-C", BUILD);
+        if (!cmd_run(cmd)) return false;
+    }
+
+    if (!nob_mkdir_if_not_exists(build_dir)) return false;
+    if (!nob_set_current_dir(build_dir)) return false;
+
+    cmd_append(cmd, temp_sprintf("%s/configure", src_dir),
+               temp_sprintf("--prefix=%s", prefix),
+               "--enable-shared", "--enable-static");
+    if (!cmd_run(cmd)) goto defer;
+
+    cmd_append(cmd, "make", "-j");
+    if (!cmd_run(cmd)) goto defer;
+
+    cmd_append(cmd, "make", "install");
+    if (!cmd_run(cmd)) goto defer;
+
+    ok = true;
+defer:
+    nob_set_current_dir(start);
+    return ok;
+}
+
 void compiler_set(Cmd *cmd, bool release, bool debug, Macro_t macros) {
     cmd->count = 0;
-    cmd_append(cmd, "clang");
+    cmd_append(cmd, CC);
     cmd_append(cmd, "-std=c11");
     if (macros.items && macros.enabled) {
         for(size_t  i = 0; i < macros.count; ++i) {
@@ -103,17 +155,14 @@ bool add_file_for_build(Cmd *cmd, Procs *procs, const char *input_path,
     cmd_append(cmd, "-o");
     cmd_append(cmd, out);
 
-    if(option.others.count > 0) {
-        for(int i = 0; i < option.others.count; i++) {
-            cmd_append(cmd, option.others.items[i]);
-        }
+    for(size_t i = 0; i < option.others.count; i++) {
+        cmd_append(cmd, option.others.items[i]);
     }
 
     return nob_cmd_run(cmd, .async = procs);
 }
 
 const char *git_hash(Cmd *cmd, String_Builder *sb) {
-    String_View sv = {0};
     cmd_append(cmd, "git");
     cmd_append(cmd, "rev-parse");
     cmd_append(cmd, "HEAD");
@@ -147,6 +196,10 @@ int main(int argc, char **argv) {
     GO_REBUILD_URSELF(argc, argv);
     if (!mkdir_if_not_exists(BUILD)) goto err;
     Cmd cmd = {0};
+
+    if (!unpack_and_build_musl(&cmd)) goto err;
+    CC = temp_sprintf("%s/%s/musl-build/root/bin/musl-gcc", nob_get_current_dir_temp(), BUILD);
+
     Procs procs= {0};
     String_Builder sb = {0};
 
@@ -257,7 +310,7 @@ build:
         da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
     }
 
-    da_append(&opt.others, "-lm");
+    da_append(&opt.others, "-static");
     opt.src = false;
     opt.obj = false;
     if (!add_file_for_build(&cmd, NULL, NULL, TARGET, opt)) goto err;
@@ -280,6 +333,7 @@ build:
         opt.src = false;
         opt.obj = false;
         da_append(&opt.others, test_exe_obj);
+        da_append(&opt.others, "-static");
         if (!add_file_for_build(&cmd, NULL, NULL, TEST_TARGET, opt)) goto err;
         else nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TEST_TARGET, BUILD);
 
@@ -288,6 +342,7 @@ build:
         cmd_append(&cmd, "-timeout");
         cmd_append(&cmd, "6000");
         cmd_append(&cmd, "-dir");
+        cmd_append(&cmd, "-j");
         cmd_append(&cmd, "tests");
         if(!cmd_run(&cmd)) goto err;
     }
@@ -302,3 +357,4 @@ err:
 // TASK(20261211-094730): migrate test from make to nob
 // TASK(20261211-110511): Add proper module path and install option support.
 // TASK(20261211-110512): Make this cli flag parser self explorable
+// TASK(20261210-115419): Packaging and musl part of my source code
