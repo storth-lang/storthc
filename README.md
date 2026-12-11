@@ -7,6 +7,7 @@ A programming language aimed for ease of use for people desiring simplicity. C i
 
 Please refer to the license and contribution:
 
+ - [Discord](https://discord.gg/vDEvWV9ybN)
  - [License](./LICENSE)
  - [Contribution](./CONTRIBUTION.md)
 
