@@ -503,7 +503,7 @@ static void run_case(const cfg_t *c, const char *name, outcome_t *o) {
     char *rerr = xsprintf("%s/%s.run.err", GARBAGE_DIR, name);
 
     remove(exe);
-    char *const build[] = {(char *)c->compiler, "build", "exe", src, "--quiet", "--import_dir",
+    char *const build[] = {(char *)c->compiler, "build", src, "--quiet", "--import_dir",
                            (char *)c->import_dir, "-o", exe, NULL};
     int bs = spawn_wait(build, bout, berr, c->timeout_s);
     if (bs != 0) {

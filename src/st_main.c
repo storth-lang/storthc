@@ -672,13 +672,10 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(dump_ir, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(dump_ir, "optstats", optstats_desc, &g_opt_stats);
 
-    command_t *build =
-        cli_command(root, "build", "Build source into assembly, an object file, or an executable");
-    command_t *build_asm = cli_command(build, "asm", "Emit NASM assembly (default: test.asm)");
-    command_t *build_obj = cli_command(build, "obj", "Assemble to an object file (default: test.o)");
-    command_t *build_exe = cli_command(build, "exe", "Link a final executable (default: test)");
+    command_t *build = cli_command(
+        root, "build", "Build source into an executable (-c: object file, -s: NASM assembly)");
 
-    bool no_debug = false, quiet = false;
+    bool no_debug = false, quiet = false, emit_obj = false, emit_asm = false;
     strings_t import_dirs = {0};
     const char *nodebug_desc =
         "Skip per-instruction debug-info collection during codegen (faster "
@@ -689,38 +686,23 @@ int main(int argc, char **argv) {
         "Add a directory to search for '#import' modules. Relative paths are resolved against "
         "the current working directory.";
 
-    char *src_asm = NULL, *out_asm = NULL;
-    cli_positional(build_asm, "source", "Storth source file", &src_asm, true);
-    cli_create_flag_string(build_asm, "output", "Output .asm path", &out_asm);
-    cli_alias(build_asm, "output", 'o');
-    cli_create_flag_bool(build_asm, "nodebug", nodebug_desc, &no_debug);
-    cli_create_flag_bool(build_asm, "quiet", quiet_desc, &quiet);
-    cli_create_flag_bool(build_asm, "noopt", noopt_desc, &g_no_opt);
-    cli_create_flag_bool(build_asm, "optstats", optstats_desc, &g_opt_stats);
-    cli_create_flag_strings(build_asm, "import_dir", import_dir_desc, &import_dirs);
-
-    char *src_obj = NULL, *out_obj = NULL;
-    cli_positional(build_obj, "source", "Storth source file", &src_obj, true);
-    cli_create_flag_string(build_obj, "output", "Output object file path", &out_obj);
-    cli_alias(build_obj, "output", 'o');
-    cli_create_flag_bool(build_obj, "nodebug", nodebug_desc, &no_debug);
-    cli_create_flag_bool(build_obj, "quiet", quiet_desc, &quiet);
-    cli_create_flag_bool(build_obj, "noopt", noopt_desc, &g_no_opt);
-    cli_create_flag_bool(build_obj, "optstats", optstats_desc, &g_opt_stats);
-    cli_create_flag_strings(build_obj, "import_dir", import_dir_desc, &import_dirs);
-
-    char *src_exe = NULL, *out_exe = NULL;
-    strings_t exe_ldflags = {0};
-    cli_positional(build_exe, "source", "Storth source file", &src_exe, true);
-    cli_create_flag_string(build_exe, "output", "Output executable path", &out_exe);
-    cli_alias(build_exe, "output", 'o');
-    cli_create_flag_bool(build_exe, "nodebug", nodebug_desc, &no_debug);
-    cli_create_flag_bool(build_exe, "quiet", quiet_desc, &quiet);
-    cli_create_flag_bool(build_exe, "noopt", noopt_desc, &g_no_opt);
-    cli_create_flag_bool(build_exe, "optstats", optstats_desc, &g_opt_stats);
-    cli_create_flag_strings(build_exe, "import_dir", import_dir_desc, &import_dirs);
-    cli_rest(build_exe, "Extra flags passed through to the linker (after a lone '-')",
-             &exe_ldflags);
+    char *src_build = NULL, *out_build = NULL;
+    strings_t build_ldflags = {0};
+    cli_positional(build, "source", "Storth source file", &src_build, true);
+    cli_create_flag_string(build, "output", "Output path (default: test, test.o with -c, test.asm with -s)",
+                           &out_build);
+    cli_alias(build, "output", 'o');
+    cli_create_flag_bool(build, "obj", "Stop after assembling: emit an object file", &emit_obj);
+    cli_alias(build, "obj", 'c');
+    cli_create_flag_bool(build, "asm", "Stop after codegen: emit NASM assembly", &emit_asm);
+    cli_alias(build, "asm", 's');
+    cli_create_flag_bool(build, "nodebug", nodebug_desc, &no_debug);
+    cli_create_flag_bool(build, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(build, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(build, "optstats", optstats_desc, &g_opt_stats);
+    cli_create_flag_strings(build, "import_dir", import_dir_desc, &import_dirs);
+    cli_rest(build, "Extra flags passed through to the linker (after a lone '-')",
+             &build_ldflags);
 
     command_t *run = cli_command(root, "run", "Build an executable and run it");
     char *src_run = NULL, *out_run = NULL;
@@ -773,15 +755,15 @@ int main(int argc, char **argv) {
         ok = st_compile(arena, src_ast, ST_STAGE_AST, NULL, NULL, NULL, NULL, 0, 0);
     else if (active == dump_ir)
         ok = st_compile(arena, src_ir, ST_STAGE_IR, NULL, NULL, NULL, NULL, 0, 0);
-    else if (active == build_asm)
-        ok = st_compile(arena, src_asm, ST_STAGE_ASM, out_asm, NULL, &import_dirs, NULL, no_debug,
-                        quiet);
-    else if (active == build_obj)
-        ok = st_compile(arena, src_obj, ST_STAGE_OBJ, out_obj, NULL, &import_dirs, NULL, no_debug,
-                        quiet);
-    else if (active == build_exe)
-        ok = st_compile(arena, src_exe, ST_STAGE_EXE, out_exe, &exe_ldflags, &import_dirs, NULL,
-                        no_debug, quiet);
+    else if (active == build) {
+        if (emit_asm && emit_obj)
+            st_error("-c (object file) and -s (assembly) are mutually exclusive");
+        else {
+            st_stage_t stage = emit_asm ? ST_STAGE_ASM : emit_obj ? ST_STAGE_OBJ : ST_STAGE_EXE;
+            ok = st_compile(arena, src_build, stage, out_build, &build_ldflags, &import_dirs, NULL,
+                            no_debug, quiet);
+        }
+    }
     else if (active == run)
         ok = st_compile(arena, src_run, ST_STAGE_RUN, out_run, &run_ldflags, &import_dirs,
                         &run_exit_code, no_debug, quiet);
