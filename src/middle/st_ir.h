@@ -416,7 +416,7 @@ u32 ST_ir_module_intern_str(ST_ir_module_t *m, ST_string_t bytes);
 i32 ST_ir_module_find_tinfo(ST_ir_module_t *m, ST_ty_t *ty);
 u32 ST_ir_module_add_tinfo(ST_ir_module_t *m, ST_ir_tinfo_t t);
 // Writes the record 'tinfo_<idx>' and its member table 'tinfo_<idx>_m' as assembler text that
-// nasm and fasm both accept. Call it inside a read-only data section.
+// nasm accepts. Call it inside a read-only data section.
 void ST_ir_emit_tinfo(FILE *out, ST_ir_module_t *m, u32 idx);
 
 ST_ir_inst_t *ST_ir_const_tinfo(ST_ir_block_t *b, ST_ty_t *ty, u32 index);

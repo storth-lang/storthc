@@ -75,7 +75,7 @@ static b8 st_ct_generate_asm(ST_ct_prog_ctx_t *pctx, ST_ir_module_t *ir, char **
     b8 ok = ST_nasm_generate(mem, ir, pctx->src, pctx->file, 0, 0);
 #ifndef _WIN32
     if (ok) {
-        ST_asan_write_runtime_asm(mem, 0);
+        ST_asan_write_runtime_asm(mem);
         ST_dwarf_emit(mem, &dbg, ".");
     }
 #endif

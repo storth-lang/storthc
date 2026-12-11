@@ -11,7 +11,7 @@
 
 #define STORTHC_VERSION_MAJOR 0
 #define STORTHC_VERSION_MINOR 2
-#define STORTHC_VERSION_PATCH 1
+#define STORTHC_VERSION_PATCH 2
 
 typedef struct {
     const char **items;
@@ -177,9 +177,6 @@ int main(int argc, char **argv) {
     if (!add_file_for_build(&cmd, "backend/st_address_sanitizer.c", "st_address_sanitizer.o", opt)) goto err;
     if (!add_file_for_build(&cmd, "backend/st_dwarf.c", "st_dwarf.o", opt)) goto err;
     if (!add_file_for_build(&cmd, "backend/st_nasm.c", "st_nasm.o", opt)) goto err;
-#ifndef _WIN32
-    if (!add_file_for_build(&cmd, "backend/st_fasm_x86_64_linux.c", "st_fasm.o", opt)) goto err;
-#endif
 
     opt.macros.enabled = true;
     opt.main_rebuild = true;
@@ -207,7 +204,6 @@ err:
     return 1;
 }
 // TASK(20261211-044055): Add parallel build
-// TASK(20261211-044057): Add unified macros for build, bind gen and more
 // TASK(20261211-044058): Add command line flags for build
 // option and install option
 // TASK(20261211-044142): Get rid of fasm
