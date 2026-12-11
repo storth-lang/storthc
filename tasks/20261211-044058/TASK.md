@@ -1,5 +1,5 @@
 # Add command line flags for build
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 100
-- TAGS:
+- TAGS: nob

@@ -8,6 +8,7 @@
 #define BUILD  "./build"
 #define TARGET "storthc"
 #define CONFIG "config.h"
+#define TEST_TARGET "st_tester"
 
 #define STORTHC_VERSION_MAJOR 0
 #define STORTHC_VERSION_MINOR 2
@@ -25,6 +26,36 @@ typedef struct {
     bool obj, src;
     File_Paths others;
 } Option_t;
+
+// TASK(20261211-110509): Make a PR to nob since this function is useful.
+bool nob_delete_directory(const char *path) {
+    bool result = true;
+    Nob_File_Paths children = {0};
+    size_t mark = nob_temp_save();
+
+    int type = nob_get_file_type(path);
+    if (type < 0) nob_return_defer(false);
+
+    if (type != NOB_FILE_DIRECTORY) {
+        nob_return_defer(nob_delete_file(path));
+    }
+
+    if (!nob_read_entire_dir(path, &children)) nob_return_defer(false);
+
+    for (size_t i = 0; i < children.count; ++i) {
+        const char *name = children.items[i];
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        const char *child = nob_temp_sprintf("%s/%s", path, name);
+        if (!nob_delete_directory(child)) nob_return_defer(false);
+    }
+
+    result = nob_delete_file(path);
+
+defer:
+    nob_da_free(children);
+    nob_temp_rewind(mark);
+    return result;
+}
 
 void compiler_set(Cmd *cmd, bool release, bool debug, Macro_t macros) {
     cmd->count = 0;
@@ -45,12 +76,11 @@ void compiler_set(Cmd *cmd, bool release, bool debug, Macro_t macros) {
     if (debug) cmd_append(cmd, "-g");
 }
 
-bool add_file_for_build(Cmd *cmd, const char *input_path,
+bool add_file_for_build(Cmd *cmd, Procs *procs, const char *input_path,
         const char *output_path, Option_t option) {
-    compiler_set(cmd, option.release, option.debug, option.macros);
     const char *in = input_path;
     // note: this is for when we are building the exe
-    // TODO: Better not fiddle with input path and make it part of the option
+    // TASK(20261211-094728): Better not fiddle with input path and make it part of the option
     if (option.src) in  = temp_sprintf("%s/%s", SRC, input_path);
     char *out = temp_sprintf("%s/%s", BUILD, output_path);
     if(input_path && !option.main_rebuild) {
@@ -62,6 +92,7 @@ bool add_file_for_build(Cmd *cmd, const char *input_path,
         }
     }
 
+    compiler_set(cmd, option.release, option.debug, option.macros);
     if (option.obj) cmd_append(cmd, "-c");
 
     if (in) cmd_append(cmd, in);
@@ -74,7 +105,7 @@ bool add_file_for_build(Cmd *cmd, const char *input_path,
         }
     }
 
-    return nob_cmd_run(cmd);
+    return nob_cmd_run(cmd, .async = procs);
 }
 
 const char *git_hash(Cmd *cmd, String_Builder *sb) {
@@ -112,8 +143,34 @@ int main(int argc, char **argv) {
     GO_REBUILD_URSELF(argc, argv);
     if (!mkdir_if_not_exists(BUILD)) goto err;
     Cmd cmd = {0};
+    Procs procs= {0};
     String_Builder sb = {0};
 
+    const char *prog = shift(argv, argc);
+    bool test = false;
+    bool clean= false;
+
+    while (argc > 0) {
+        const char *arg = shift(argv, argc);
+        if (strcmp(arg, "test") == 0) {
+            test = true;
+        } else if (strcmp(arg, "clean") == 0) {
+            clean = true;
+        } else if (strcmp(arg, "help") == 0) {
+            nob_log(ERROR, "unknown argument: %s", arg);
+            nob_log(INFO, "usage: %s <Optional> [test]", prog);
+            goto err;
+        } else {
+            goto build;
+        }
+    }
+
+    if (clean) {
+        if (!nob_delete_directory(BUILD)) goto err;
+        return 0;
+    }
+
+build:
     // NOTE: default configuration
     const char *hash = git_hash(&cmd, &sb);
     static int bind_generator = 0;
@@ -141,69 +198,100 @@ int main(int argc, char **argv) {
     add_int_macro_to_build(&opt.macros, "ST_STACK_SIZE", stack_size);
     add_int_macro_to_build(&opt.macros, "ST_BIND_GENERATOR", bind_generator);
 
-    if (!add_file_for_build(&cmd, "frontend/st_ast.c", "st_ast.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/st_lexer.c", "st_lexer.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/st_load.c", "st_load.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/st_module.c", "st_module.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/st_parser.c", "st_parser.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/st_semantic.c", "st_semantic.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/st_types.c", "st_types.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/comptime/st_comptime.c", "st_comptime.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/comptime/st_comptime_compile.c", "st_comptime_compile.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "frontend/comptime/st_comptime_native.c", "st_comptime_native.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/st_ast.c", "st_ast.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/st_lexer.c", "st_lexer.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/st_load.c", "st_load.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/st_module.c", "st_module.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/st_parser.c", "st_parser.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/st_semantic.c", "st_semantic.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/st_types.c", "st_types.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/comptime/st_comptime.c", "st_comptime.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/comptime/st_comptime_compile.c", "st_comptime_compile.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "frontend/comptime/st_comptime_native.c", "st_comptime_native.o", opt)) goto err;
 
-    if (!add_file_for_build(&cmd, "utils/st_arena.c", "st_arena.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/st_cli.c", "st_cli.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/st_diagnostic.c", "st_diagnostic.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/st_ht.c", "st_ht.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/st_process.c", "st_process.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/st_srcmap.c", "st_srcmap.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/st_string.c", "st_string.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/st_arena.c", "st_arena.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/st_arena.c", "st_arena.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/st_cli.c", "st_cli.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/st_diagnostic.c", "st_diagnostic.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/st_ht.c", "st_ht.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/st_process.c", "st_process.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/st_srcmap.c", "st_srcmap.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/st_string.c", "st_string.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/st_arena.c", "st_arena.o", opt)) goto err;
 
 #ifndef _WIN32
-    if (!add_file_for_build(&cmd, "utils/platform/st_platform_linux.c", "st_platform_linux.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/platform/st_process_linux.c", "st_process_linux.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/platform/st_platform_linux.c", "st_platform_linux.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/platform/st_process_linux.c", "st_process_linux.o", opt)) goto err;
 #else
-    if (!add_file_for_build(&cmd, "utils/platform/st_platform_win32.c", "st_platform_win32.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "utils/platform/st_process_win32.c", "st_process_win32.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/platform/st_platform_win32.c", "st_platform_win32.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "utils/platform/st_process_win32.c", "st_process_win32.o", opt)) goto err;
 #endif
 
-    if (!add_file_for_build(&cmd, "middle/st_abi.c", "st_abi.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "middle/st_ir.c", "st_ir.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "middle/st_lower.c", "st_lower.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "middle/st_opt.c", "st_opt.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "middle/st_abi.c", "st_abi.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "middle/st_ir.c", "st_ir.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "middle/st_lower.c", "st_lower.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "middle/st_opt.c", "st_opt.o", opt)) goto err;
 
-    if (!add_file_for_build(&cmd, "backend/st_address_sanitizer.c", "st_address_sanitizer.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "backend/st_dwarf.c", "st_dwarf.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, "backend/st_nasm.c", "st_nasm.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "backend/st_address_sanitizer.c", "st_address_sanitizer.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "backend/st_dwarf.c", "st_dwarf.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "backend/st_nasm.c", "st_nasm.o", opt)) goto err;
 
     opt.macros.enabled = true;
     opt.main_rebuild = true;
-    if (!add_file_for_build(&cmd, "st_main.c", "st_main.o", opt)) goto err;
+    if (!add_file_for_build(&cmd, &procs, "st_main.c", "st_main.o", opt)) goto err;
+    if (!nob_procs_wait_and_reset(&procs)) goto err;
 
     Nob_File_Paths files = {0};
     if (!nob_read_entire_dir(BUILD, &files)) goto err;
-    for (int i = 0; i < files.count; ++i) {
-        if (strcmp("..", files.items[i]) == 0) continue;
-        if (strcmp(".", files.items[i]) == 0) continue;
-        if (strcmp(TARGET, files.items[i]) == 0) continue;
-        da_append(&opt.others,
-                temp_sprintf("%s/%s", BUILD,files.items[i]));
+    const char *test_obj = temp_sprintf("%s.o", TEST_TARGET);
+    for (size_t i = 0; i < files.count; ++i) {
+        const char *f = files.items[i];
+        if (!nob_sv_end_with(nob_sv_from_cstr(f), ".o")) continue;
+        if (strcmp(f, test_obj) == 0) continue;
+        da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
     }
 
     da_append(&opt.others, "-lm");
     opt.src = false;
     opt.obj = false;
-    if (!add_file_for_build(&cmd, NULL, TARGET, opt)) goto err;
+    if (!add_file_for_build(&cmd, NULL, NULL, TARGET, opt)) goto err;
 
     nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TARGET, BUILD);
+
+    if (test) {
+        const char *test_exe_obj = temp_sprintf("%s/%s.o", BUILD, TEST_TARGET);
+        Option_t opt = {
+            .debug  = true,
+            .main_rebuild = false,
+            .src = false,
+            .obj  = true,
+            .release = false,
+            .others = {0},
+            .macros = {0},
+        };
+
+        if (!add_file_for_build(&cmd, NULL, "tests/st_tester.c", "st_tester.o", opt)) goto err;
+        opt.src = false;
+        opt.obj = false;
+        da_append(&opt.others, test_exe_obj);
+        if (!add_file_for_build(&cmd, NULL, NULL, TEST_TARGET, opt)) goto err;
+        else nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TEST_TARGET, BUILD);
+
+        const char *test_exe_path = temp_sprintf("%s/%s", BUILD, TEST_TARGET);
+        cmd_append(&cmd, test_exe_path);
+        cmd_append(&cmd, "-timeout");
+        cmd_append(&cmd, "6000");
+        cmd_append(&cmd, "-dir");
+        cmd_append(&cmd, "tests");
+        if(!cmd_run(&cmd)) goto err;
+    }
     return 0;
 
 err:
     return 1;
 }
+
 // TASK(20261211-044055): Add parallel build
 // TASK(20261211-044058): Add command line flags for build
-// option and install option
-// TASK(20261211-044142): Get rid of fasm
+// TASK(20261211-094730): migrate test from make to nob
+// TASK(20261211-110511): Add proper module path and install option support.
+// TASK(20261211-110512): Make this cli flag parser self explorable
