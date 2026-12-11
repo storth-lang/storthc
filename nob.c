@@ -343,7 +343,6 @@ build:
         cmd_append(&cmd, "6000");
         cmd_append(&cmd, "-dir");
         cmd_append(&cmd, "-j");
-        cmd_append(&cmd, "tests");
         if(!cmd_run(&cmd)) goto err;
     }
     return 0;
