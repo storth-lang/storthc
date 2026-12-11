@@ -5,20 +5,22 @@
 | Command | Effect |
 |---|---|
 | `run <source>` | build and execute, exit code is the process's exit code |
-| `build asm <source>` | emit NASM assembly |
-| `build obj <source>` | assemble to an object file |
-| `build exe <source>` | link a final executable, don't run it |
+| `build <source>` | link a final executable, don't run it |
+| `build -c <source>` | stop after assembling: emit an object file |
+| `build -s <source>` | stop after codegen: emit NASM assembly |
 | `dump tokens <source>` | print the lexer's token stream |
 | `dump ast <source>` | print the parsed and resolved AST |
 | `dump ir <source>` | print the lowered SSA IR |
 
 ## Flags
 
-`-o <path>` / `--output <path>`, sets the output path for `build asm`/`build obj`/`build exe`/`run`. Defaults: `test.asm`, `test.o`, `test`, `test` respectively.
+`-o <path>` / `--output <path>`, sets the output path for `build`/`run`. Defaults: `test` (`test.o` with `-c`, `test.asm` with `-s`).
 
-`--noopt` skips the IR optimizer (see below) for `build asm`/`build obj`/`build exe`/`run`/`dump ir`. `--optstats` prints what it removed.
+`-c` / `--obj` and `-s` / `--asm` are mutually exclusive.
 
-A lone `-` followed by more arguments passes everything after it straight to `ld`, for `build exe` and `run`:
+`--noopt` skips the IR optimizer (see below) for `build`/`run`/`dump ir`. `--optstats` prints what it removed.
+
+A lone `-` followed by more arguments passes everything after it straight to `ld`, for `build` and `run`:
 
 ```
 storthc run main.st - -lm
