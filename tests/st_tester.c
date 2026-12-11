@@ -517,9 +517,9 @@ static void run_case(const cfg_t *c, const char *name, outcome_t *o) {
         o->stdout_text = xstrdup("");
         o->stderr_text = xstrdup("");
     } else {
-        // storthc programs don't flush libc's stdout buffer on exit unless it
-        // is a tty; `storthc run` wraps them in stdbuf for that reason, so do we.
-        char *const run[] = {"stdbuf", "-o0", "-e0", exe, NULL};
+        // No stdbuf (its glibc LD_PRELOAD cannot load into a musl process): programs
+        // exit through libc, so stdio is flushed even into a pipe/file.
+        char *const run[] = {exe, NULL};
         int rs = spawn_wait(run, rout, rerr, c->timeout_s);
         o->kind = rs < 0 ? OUT_RUN_TIMEOUT : OUT_RAN;
         o->status = rs;

@@ -55,12 +55,11 @@
 #include "utils/st_clang_bindgen.h"
 #endif
 
-#ifndef ST_DYNAMIC_LINKER_PATH
-#define ST_DYNAMIC_LINKER_PATH "/usr/lib64/ld-linux-x86-64.so.2"
-#endif
-
-#ifndef ST_LIBC_LIBRARY_PATH
-#define ST_LIBC_LIBRARY_PATH "/usr/lib"
+// @note:
+// Root (install prefix) of the musl that executables are linked against. nob defines it.
+// $STORTHC_MUSL_ROOT overrides it; else we try 'musl-build/root' next to the compiler exe.
+#ifndef ST_MUSL_ROOT
+#define ST_MUSL_ROOT ""
 #endif
 
 #define ST_STR2(x) #x
@@ -223,7 +222,7 @@ static const char *st_translate_win_ldflag(ST_arena_t *arena, const char *flag) 
     if (len > 2 && flag[0] == '-' && flag[1] == 'L') {
         const char *path = flag + 2;
         size_t path_len = strlen(path);
-        size_t total = 9 + path_len; // "/LIBPATH:"
+        size_t total = 9 + path_len;
         char *out = ST_arena_push(arena, total + 1);
         memcpy(out, "/LIBPATH:", 9);
         memcpy(out + 9, path, path_len + 1);
@@ -233,8 +232,56 @@ static const char *st_translate_win_ldflag(ST_arena_t *arena, const char *flag) 
 }
 #endif
 
-static void st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_path,
-                           const char *obj_path, strings_t *ldflags) {
+#ifndef _WIN32
+static b8 st_is_file(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// @note: A usable musl root has lib/libc.a and lib/libc.so
+static b8 st_musl_root_ok(const char *root) {
+    char p[4096];
+    if (!root || !*root)
+        return 0;
+    snprintf(p, sizeof(p), "%s/lib/libc.a", root);
+    if (!st_is_file(p))
+        return 0;
+    snprintf(p, sizeof(p), "%s/lib/libc.so", root);
+    return st_is_file(p);
+}
+
+static const char *st_find_musl_root(ST_arena_t *arena) {
+    const char *env = getenv("STORTHC_MUSL_ROOT");
+    if (env && *env) {
+        if (st_musl_root_ok(env))
+            return env;
+        st_error("$STORTHC_MUSL_ROOT='%s' is not a musl root (needs lib/libc.a and lib/libc.so)", env);
+        return NULL;
+    }
+    if (st_musl_root_ok(ST_MUSL_ROOT))
+        return ST_MUSL_ROOT;
+
+    char exe[4096];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n > 0) {
+        exe[n] = 0;
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            *slash = 0;
+            char *cand = ST_arena_push(arena, strlen(exe) + sizeof("/musl-build/root"));
+            sprintf(cand, "%s/musl-build/root", exe);
+            if (st_musl_root_ok(cand))
+                return cand;
+        }
+    }
+    st_error("could not find musl (looked in $STORTHC_MUSL_ROOT, '%s', <compiler dir>/musl-build/root). "
+             "Run ./nob to build it.", ST_MUSL_ROOT);
+    return NULL;
+}
+#endif
+
+static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_path,
+                         const char *obj_path, strings_t *ldflags) {
     ST_proc_opt_t opt = {0};
     u32 n = 0;
 #ifdef _WIN32
@@ -255,13 +302,24 @@ static void st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out
     opt.args[n++] = "ucrt.lib";
     opt.args[n++] = "legacy_stdio_definitions.lib";
 #else
-    ST_unused(arena);
+    // Dynamic executable against our own musl, with musl's loader (<root>/lib/libc.so)
+    // as the interpreter. The emitted _start is ours, so crt1.o is not linked.
+    const char *root = st_find_musl_root(arena);
+    if (!root)
+        return 0;
+    char *libdir = ST_arena_push(arena, strlen(root) + sizeof("-L/lib"));
+    sprintf(libdir, "-L%s/lib", root);
+    char *interp = ST_arena_push(arena, strlen(root) + sizeof("--dynamic-linker=/lib/libc.so"));
+    sprintf(interp, "--dynamic-linker=%s/lib/libc.so", root);
+
     opt.args[n++] = "ld";
     opt.args[n++] = "-o";
     opt.args[n++] = out_path;
+    opt.args[n++] = interp;
+    opt.args[n++] = "-z";
+    opt.args[n++] = "noexecstack";
     opt.args[n++] = obj_path;
-    opt.args[n++] = "--dynamic-linker=" ST_DYNAMIC_LINKER_PATH;
-    opt.args[n++] = "-L" ST_LIBC_LIBRARY_PATH;
+    opt.args[n++] = libdir;
     opt.args[n++] = "-lc";
 #endif
     if (ldflags)
@@ -272,6 +330,7 @@ static void st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out
             opt.args[n++] = ldflags->items[i];
 #endif
     ST_append_process_opt(procs, opt);
+    return 1;
 }
 
 static void st_print_summary(double t_frontend, double t_middle, double t_backend_write,
@@ -531,7 +590,8 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
     }
 
     const char *exe_path = output ? output : st_default_exe_name(arena, path);
-    st_append_link(arena, &procs, exe_path, obj_path, ldflags);
+    if (!st_append_link(arena, &procs, exe_path, obj_path, ldflags))
+        goto done;
     if (!st_run_step(&procs, "linking"))
         goto done;
     ST_TIME_MARK(&t_link);
