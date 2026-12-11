@@ -16,7 +16,7 @@ shows up as [NEW?] and counts as a failure.
 
 For every case the runner
 
-  1. builds it:  storthc build exe <case>.st --quiet --import_dir .. -o build/<case>
+  1. builds it:  storthc build <case>.st --quiet --import_dir .. -o build/<case>
   2. runs it:    stdbuf -o0 -e0 build/<case>   (stdin is /dev/null)
   3. compares the exit status and stdout with the row in tests.json
   4. deletes the exe

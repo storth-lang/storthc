@@ -98,6 +98,7 @@ bool unpack_and_build_musl(Cmd *cmd) {
 
     cmd_append(cmd, temp_sprintf("%s/configure", src_dir),
                temp_sprintf("--prefix=%s", prefix),
+               temp_sprintf("--syslibdir=%s/lib", prefix),
                "--enable-shared", "--enable-static");
     if (!cmd_run(cmd)) goto defer;
 
@@ -197,9 +198,6 @@ int main(int argc, char **argv) {
     if (!mkdir_if_not_exists(BUILD)) goto err;
     Cmd cmd = {0};
 
-    if (!unpack_and_build_musl(&cmd)) goto err;
-    CC = temp_sprintf("%s/%s/musl-build/root/bin/musl-gcc", nob_get_current_dir_temp(), BUILD);
-
     Procs procs= {0};
     String_Builder sb = {0};
 
@@ -228,12 +226,14 @@ int main(int argc, char **argv) {
     }
 
 build:
+    if (!unpack_and_build_musl(&cmd)) goto err;
+    CC = temp_sprintf("%s/%s/musl-build/root/bin/musl-gcc", nob_get_current_dir_temp(), BUILD);
+
     // NOTE: default configuration
     const char *hash = git_hash(&cmd, &sb);
     static int bind_generator = 0;
     static int stack_size = 256 * 1024 * 1024;
-    const char *dynamic_linker_path = "/usr/lib64/ld-linux-x86-64.so.2";
-    const char *libc_library_path = "/usr/lib";
+    const char *musl_root = temp_sprintf("%s/%s/musl-build/root", nob_get_current_dir_temp(), BUILD);
 
     Option_t opt = {
         .debug  = true,
@@ -249,8 +249,7 @@ build:
 
 
     add_str_macro_to_build(&opt.macros, "STORTHC_GIT_HASH", hash);
-    add_str_macro_to_build(&opt.macros, "ST_DYNAMIC_LINKER_PATH", dynamic_linker_path);
-    add_str_macro_to_build(&opt.macros, "ST_LIBC_LIBRARY_PATH", libc_library_path);
+    add_str_macro_to_build(&opt.macros, "ST_MUSL_ROOT", musl_root);
 
     add_int_macro_to_build(&opt.macros, "STORTHC_VERSION_MAJOR", STORTHC_VERSION_MAJOR);
     add_int_macro_to_build(&opt.macros, "STORTHC_VERSION_MINOR", STORTHC_VERSION_MINOR);

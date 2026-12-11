@@ -23,9 +23,9 @@ storthc run main.st - -lm -lX11
 Three subcommands, each a different stage:
 
 ```
-storthc build asm main.st -o out.asm   # NASM assembly
-storthc build obj main.st -o out.o     # object file
-storthc build exe main.st -o out       # linked executable, not run
+storthc build -s main.st -o out.asm      # NASM assembly
+storthc build -c main.st -o out.o        # object file
+storthc build main.st -o out           # linked executable, not run
 ```
 
 Running `storthc build` with no subcommand prints `build`'s own usage, listing `asm`/`obj`/`exe`. Same for `dump`.

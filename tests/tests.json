@@ -292,5 +292,12 @@
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
+    },
+    {
+        "case": "43-flush-on-exit",
+        "expected_stdout": "no newline, still flushed",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
     }
 ]

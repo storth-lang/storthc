@@ -18,20 +18,9 @@ b8 ST_run_process(ST_proc_t *proc) {
             dup2(fileno(proc->opt.out), STDOUT_FILENO);
         if (proc->opt.merge_err)
             dup2(STDOUT_FILENO, STDERR_FILENO);
-        
-        char *const *original_args = (char *const *)proc->opt.args;
-        int arg_count = 0;
-        while (original_args[arg_count] != NULL)
-            arg_count++;
-        char **new_args = malloc((arg_count + 3) * sizeof(char *));
-        if (new_args == NULL)
-            _exit(127);
-        new_args[0] = "stdbuf";
-        new_args[1] = "-o0";
-        for (int i = 0; i < arg_count; i++)
-            new_args[i + 2] = original_args[i];
-        new_args[arg_count + 2] = NULL;
-        execvp(new_args[0], new_args);
+
+        // Programs flush their own stdio now (exit() runs through libc): no stdbuf wrapper.
+        execvp(proc->opt.args[0], (char *const *)proc->opt.args);
         _exit(127);
     }
     proc->id = (void *)(intptr_t)id;

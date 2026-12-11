@@ -55,12 +55,11 @@
 #include "utils/st_clang_bindgen.h"
 #endif
 
-#ifndef ST_DYNAMIC_LINKER_PATH
-#define ST_DYNAMIC_LINKER_PATH "/usr/lib64/ld-linux-x86-64.so.2"
-#endif
-
-#ifndef ST_LIBC_LIBRARY_PATH
-#define ST_LIBC_LIBRARY_PATH "/usr/lib"
+// @note:
+// Root (install prefix) of the musl that executables are linked against. nob defines it.
+// $STORTHC_MUSL_ROOT overrides it; else we try 'musl-build/root' next to the compiler exe.
+#ifndef ST_MUSL_ROOT
+#define ST_MUSL_ROOT ""
 #endif
 
 #define ST_STR2(x) #x
@@ -223,7 +222,7 @@ static const char *st_translate_win_ldflag(ST_arena_t *arena, const char *flag) 
     if (len > 2 && flag[0] == '-' && flag[1] == 'L') {
         const char *path = flag + 2;
         size_t path_len = strlen(path);
-        size_t total = 9 + path_len; // "/LIBPATH:"
+        size_t total = 9 + path_len;
         char *out = ST_arena_push(arena, total + 1);
         memcpy(out, "/LIBPATH:", 9);
         memcpy(out + 9, path, path_len + 1);
@@ -233,8 +232,56 @@ static const char *st_translate_win_ldflag(ST_arena_t *arena, const char *flag) 
 }
 #endif
 
-static void st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_path,
-                           const char *obj_path, strings_t *ldflags) {
+#ifndef _WIN32
+static b8 st_is_file(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// @note: A usable musl root has lib/libc.a and lib/libc.so
+static b8 st_musl_root_ok(const char *root) {
+    char p[4096];
+    if (!root || !*root)
+        return 0;
+    snprintf(p, sizeof(p), "%s/lib/libc.a", root);
+    if (!st_is_file(p))
+        return 0;
+    snprintf(p, sizeof(p), "%s/lib/libc.so", root);
+    return st_is_file(p);
+}
+
+static const char *st_find_musl_root(ST_arena_t *arena) {
+    const char *env = getenv("STORTHC_MUSL_ROOT");
+    if (env && *env) {
+        if (st_musl_root_ok(env))
+            return env;
+        st_error("$STORTHC_MUSL_ROOT='%s' is not a musl root (needs lib/libc.a and lib/libc.so)", env);
+        return NULL;
+    }
+    if (st_musl_root_ok(ST_MUSL_ROOT))
+        return ST_MUSL_ROOT;
+
+    char exe[4096];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n > 0) {
+        exe[n] = 0;
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            *slash = 0;
+            char *cand = ST_arena_push(arena, strlen(exe) + sizeof("/musl-build/root"));
+            sprintf(cand, "%s/musl-build/root", exe);
+            if (st_musl_root_ok(cand))
+                return cand;
+        }
+    }
+    st_error("could not find musl (looked in $STORTHC_MUSL_ROOT, '%s', <compiler dir>/musl-build/root). "
+             "Run ./nob to build it.", ST_MUSL_ROOT);
+    return NULL;
+}
+#endif
+
+static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_path,
+                         const char *obj_path, strings_t *ldflags) {
     ST_proc_opt_t opt = {0};
     u32 n = 0;
 #ifdef _WIN32
@@ -255,13 +302,24 @@ static void st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out
     opt.args[n++] = "ucrt.lib";
     opt.args[n++] = "legacy_stdio_definitions.lib";
 #else
-    ST_unused(arena);
+    // Dynamic executable against our own musl, with musl's loader (<root>/lib/libc.so)
+    // as the interpreter. The emitted _start is ours, so crt1.o is not linked.
+    const char *root = st_find_musl_root(arena);
+    if (!root)
+        return 0;
+    char *libdir = ST_arena_push(arena, strlen(root) + sizeof("-L/lib"));
+    sprintf(libdir, "-L%s/lib", root);
+    char *interp = ST_arena_push(arena, strlen(root) + sizeof("--dynamic-linker=/lib/libc.so"));
+    sprintf(interp, "--dynamic-linker=%s/lib/libc.so", root);
+
     opt.args[n++] = "ld";
     opt.args[n++] = "-o";
     opt.args[n++] = out_path;
+    opt.args[n++] = interp;
+    opt.args[n++] = "-z";
+    opt.args[n++] = "noexecstack";
     opt.args[n++] = obj_path;
-    opt.args[n++] = "--dynamic-linker=" ST_DYNAMIC_LINKER_PATH;
-    opt.args[n++] = "-L" ST_LIBC_LIBRARY_PATH;
+    opt.args[n++] = libdir;
     opt.args[n++] = "-lc";
 #endif
     if (ldflags)
@@ -272,6 +330,7 @@ static void st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out
             opt.args[n++] = ldflags->items[i];
 #endif
     ST_append_process_opt(procs, opt);
+    return 1;
 }
 
 static void st_print_summary(double t_frontend, double t_middle, double t_backend_write,
@@ -531,7 +590,8 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
     }
 
     const char *exe_path = output ? output : st_default_exe_name(arena, path);
-    st_append_link(arena, &procs, exe_path, obj_path, ldflags);
+    if (!st_append_link(arena, &procs, exe_path, obj_path, ldflags))
+        goto done;
     if (!st_run_step(&procs, "linking"))
         goto done;
     ST_TIME_MARK(&t_link);
@@ -612,13 +672,10 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(dump_ir, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(dump_ir, "optstats", optstats_desc, &g_opt_stats);
 
-    command_t *build =
-        cli_command(root, "build", "Build source into assembly, an object file, or an executable");
-    command_t *build_asm = cli_command(build, "asm", "Emit NASM assembly (default: test.asm)");
-    command_t *build_obj = cli_command(build, "obj", "Assemble to an object file (default: test.o)");
-    command_t *build_exe = cli_command(build, "exe", "Link a final executable (default: test)");
+    command_t *build = cli_command(
+        root, "build", "Build source into an executable (-c: object file, -s: NASM assembly)");
 
-    bool no_debug = false, quiet = false;
+    bool no_debug = false, quiet = false, emit_obj = false, emit_asm = false;
     strings_t import_dirs = {0};
     const char *nodebug_desc =
         "Skip per-instruction debug-info collection during codegen (faster "
@@ -629,38 +686,23 @@ int main(int argc, char **argv) {
         "Add a directory to search for '#import' modules. Relative paths are resolved against "
         "the current working directory.";
 
-    char *src_asm = NULL, *out_asm = NULL;
-    cli_positional(build_asm, "source", "Storth source file", &src_asm, true);
-    cli_create_flag_string(build_asm, "output", "Output .asm path", &out_asm);
-    cli_alias(build_asm, "output", 'o');
-    cli_create_flag_bool(build_asm, "nodebug", nodebug_desc, &no_debug);
-    cli_create_flag_bool(build_asm, "quiet", quiet_desc, &quiet);
-    cli_create_flag_bool(build_asm, "noopt", noopt_desc, &g_no_opt);
-    cli_create_flag_bool(build_asm, "optstats", optstats_desc, &g_opt_stats);
-    cli_create_flag_strings(build_asm, "import_dir", import_dir_desc, &import_dirs);
-
-    char *src_obj = NULL, *out_obj = NULL;
-    cli_positional(build_obj, "source", "Storth source file", &src_obj, true);
-    cli_create_flag_string(build_obj, "output", "Output object file path", &out_obj);
-    cli_alias(build_obj, "output", 'o');
-    cli_create_flag_bool(build_obj, "nodebug", nodebug_desc, &no_debug);
-    cli_create_flag_bool(build_obj, "quiet", quiet_desc, &quiet);
-    cli_create_flag_bool(build_obj, "noopt", noopt_desc, &g_no_opt);
-    cli_create_flag_bool(build_obj, "optstats", optstats_desc, &g_opt_stats);
-    cli_create_flag_strings(build_obj, "import_dir", import_dir_desc, &import_dirs);
-
-    char *src_exe = NULL, *out_exe = NULL;
-    strings_t exe_ldflags = {0};
-    cli_positional(build_exe, "source", "Storth source file", &src_exe, true);
-    cli_create_flag_string(build_exe, "output", "Output executable path", &out_exe);
-    cli_alias(build_exe, "output", 'o');
-    cli_create_flag_bool(build_exe, "nodebug", nodebug_desc, &no_debug);
-    cli_create_flag_bool(build_exe, "quiet", quiet_desc, &quiet);
-    cli_create_flag_bool(build_exe, "noopt", noopt_desc, &g_no_opt);
-    cli_create_flag_bool(build_exe, "optstats", optstats_desc, &g_opt_stats);
-    cli_create_flag_strings(build_exe, "import_dir", import_dir_desc, &import_dirs);
-    cli_rest(build_exe, "Extra flags passed through to the linker (after a lone '-')",
-             &exe_ldflags);
+    char *src_build = NULL, *out_build = NULL;
+    strings_t build_ldflags = {0};
+    cli_positional(build, "source", "Storth source file", &src_build, true);
+    cli_create_flag_string(build, "output", "Output path (default: test, test.o with -c, test.asm with -s)",
+                           &out_build);
+    cli_alias(build, "output", 'o');
+    cli_create_flag_bool(build, "obj", "Stop after assembling: emit an object file", &emit_obj);
+    cli_alias(build, "obj", 'c');
+    cli_create_flag_bool(build, "asm", "Stop after codegen: emit NASM assembly", &emit_asm);
+    cli_alias(build, "asm", 's');
+    cli_create_flag_bool(build, "nodebug", nodebug_desc, &no_debug);
+    cli_create_flag_bool(build, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(build, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(build, "optstats", optstats_desc, &g_opt_stats);
+    cli_create_flag_strings(build, "import_dir", import_dir_desc, &import_dirs);
+    cli_rest(build, "Extra flags passed through to the linker (after a lone '-')",
+             &build_ldflags);
 
     command_t *run = cli_command(root, "run", "Build an executable and run it");
     char *src_run = NULL, *out_run = NULL;
@@ -713,15 +755,15 @@ int main(int argc, char **argv) {
         ok = st_compile(arena, src_ast, ST_STAGE_AST, NULL, NULL, NULL, NULL, 0, 0);
     else if (active == dump_ir)
         ok = st_compile(arena, src_ir, ST_STAGE_IR, NULL, NULL, NULL, NULL, 0, 0);
-    else if (active == build_asm)
-        ok = st_compile(arena, src_asm, ST_STAGE_ASM, out_asm, NULL, &import_dirs, NULL, no_debug,
-                        quiet);
-    else if (active == build_obj)
-        ok = st_compile(arena, src_obj, ST_STAGE_OBJ, out_obj, NULL, &import_dirs, NULL, no_debug,
-                        quiet);
-    else if (active == build_exe)
-        ok = st_compile(arena, src_exe, ST_STAGE_EXE, out_exe, &exe_ldflags, &import_dirs, NULL,
-                        no_debug, quiet);
+    else if (active == build) {
+        if (emit_asm && emit_obj)
+            st_error("-c (object file) and -s (assembly) are mutually exclusive");
+        else {
+            st_stage_t stage = emit_asm ? ST_STAGE_ASM : emit_obj ? ST_STAGE_OBJ : ST_STAGE_EXE;
+            ok = st_compile(arena, src_build, stage, out_build, &build_ldflags, &import_dirs, NULL,
+                            no_debug, quiet);
+        }
+    }
     else if (active == run)
         ok = st_compile(arena, src_run, ST_STAGE_RUN, out_run, &run_ldflags, &import_dirs,
                         &run_exit_code, no_debug, quiet);
