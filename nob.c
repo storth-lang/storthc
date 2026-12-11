@@ -192,6 +192,9 @@ build:
         .macros = {0},
     };
 
+#define add_build(x, y) add_file_for_build(&cmd, &procs, (x), (y), opt)
+
+
     add_str_macro_to_build(&opt.macros, "STORTHC_GIT_HASH", hash);
     add_str_macro_to_build(&opt.macros, "ST_DYNAMIC_LINKER_PATH", dynamic_linker_path);
     add_str_macro_to_build(&opt.macros, "ST_LIBC_LIBRARY_PATH", libc_library_path);
