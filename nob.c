@@ -192,7 +192,7 @@ build:
         .macros = {0},
     };
 
-#define add_build(x, y) add_file_for_build(&cmd, &procs, (x), (y), opt)
+#define add_to_build(x, y) add_file_for_build(&cmd, &procs, (x), (y), opt)
 
 
     add_str_macro_to_build(&opt.macros, "STORTHC_GIT_HASH", hash);
@@ -205,46 +205,46 @@ build:
     add_int_macro_to_build(&opt.macros, "ST_STACK_SIZE", stack_size);
     add_int_macro_to_build(&opt.macros, "ST_BIND_GENERATOR", bind_generator);
 
-    if (!add_file_for_build(&cmd, &procs, "frontend/st_ast.c", "st_ast.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/st_lexer.c", "st_lexer.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/st_load.c", "st_load.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/st_module.c", "st_module.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/st_parser.c", "st_parser.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/st_semantic.c", "st_semantic.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/st_types.c", "st_types.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/comptime/st_comptime.c", "st_comptime.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/comptime/st_comptime_compile.c", "st_comptime_compile.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "frontend/comptime/st_comptime_native.c", "st_comptime_native.o", opt)) goto err;
+    if (!add_to_build("frontend/st_ast.c","st_ast.o")) goto err;
+    if (!add_to_build("frontend/st_lexer.c","st_lexer.o")) goto err;
+    if (!add_to_build("frontend/st_load.c","st_load.o")) goto err;
+    if (!add_to_build("frontend/st_module.c","st_module.o")) goto err;
+    if (!add_to_build("frontend/st_parser.c","st_parser.o")) goto err;
+    if (!add_to_build("frontend/st_semantic.c","st_semantic.o")) goto err;
+    if (!add_to_build("frontend/st_types.c","st_types.o")) goto err;
+    if (!add_to_build("frontend/comptime/st_comptime.c","st_comptime.o")) goto err;
+    if (!add_to_build("frontend/comptime/st_comptime_compile.c","st_comptime_compile.o")) goto err;
+    if (!add_to_build("frontend/comptime/st_comptime_native.c","st_comptime_native.o")) goto err;
 
-    if (!add_file_for_build(&cmd, &procs, "utils/st_arena.c", "st_arena.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/st_cli.c", "st_cli.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/st_diagnostic.c", "st_diagnostic.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/st_ht.c", "st_ht.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/st_process.c", "st_process.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/st_srcmap.c", "st_srcmap.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/st_string.c", "st_string.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/st_arena.c", "st_arena.o", opt)) goto err;
+    if (!add_to_build("utils/st_arena.c","st_arena.o")) goto err;
+    if (!add_to_build("utils/st_cli.c","st_cli.o")) goto err;
+    if (!add_to_build("utils/st_diagnostic.c","st_diagnostic.o")) goto err;
+    if (!add_to_build("utils/st_ht.c","st_ht.o")) goto err;
+    if (!add_to_build("utils/st_process.c","st_process.o")) goto err;
+    if (!add_to_build("utils/st_srcmap.c","st_srcmap.o")) goto err;
+    if (!add_to_build("utils/st_string.c","st_string.o")) goto err;
+    if (!add_to_build("utils/st_arena.c","st_arena.o")) goto err;
 
 #ifndef _WIN32
-    if (!add_file_for_build(&cmd, &procs, "utils/platform/st_platform_linux.c", "st_platform_linux.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/platform/st_process_linux.c", "st_process_linux.o", opt)) goto err;
+    if (!add_to_build("utils/platform/st_platform_linux.c","st_platform_linux.o")) goto err;
+    if (!add_to_build("utils/platform/st_process_linux.c","st_process_linux.o")) goto err;
 #else
-    if (!add_file_for_build(&cmd, &procs, "utils/platform/st_platform_win32.c", "st_platform_win32.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "utils/platform/st_process_win32.c", "st_process_win32.o", opt)) goto err;
+    if (!add_to_build("utils/platform/st_platform_win32.c","st_platform_win32.o")) goto err;
+    if (!add_to_build("utils/platform/st_process_win32.c","st_process_win32.o")) goto err;
 #endif
 
-    if (!add_file_for_build(&cmd, &procs, "middle/st_abi.c", "st_abi.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "middle/st_ir.c", "st_ir.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "middle/st_lower.c", "st_lower.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "middle/st_opt.c", "st_opt.o", opt)) goto err;
+    if (!add_to_build("middle/st_abi.c","st_abi.o")) goto err;
+    if (!add_to_build("middle/st_ir.c","st_ir.o")) goto err;
+    if (!add_to_build("middle/st_lower.c","st_lower.o")) goto err;
+    if (!add_to_build("middle/st_opt.c","st_opt.o")) goto err;
 
-    if (!add_file_for_build(&cmd, &procs, "backend/st_address_sanitizer.c", "st_address_sanitizer.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "backend/st_dwarf.c", "st_dwarf.o", opt)) goto err;
-    if (!add_file_for_build(&cmd, &procs, "backend/st_nasm.c", "st_nasm.o", opt)) goto err;
+    if (!add_to_build("backend/st_address_sanitizer.c","st_address_sanitizer.o")) goto err;
+    if (!add_to_build("backend/st_dwarf.c","st_dwarf.o")) goto err;
+    if (!add_to_build("backend/st_nasm.c","st_nasm.o")) goto err;
 
     opt.macros.enabled = true;
     opt.main_rebuild = true;
-    if (!add_file_for_build(&cmd, &procs, "st_main.c", "st_main.o", opt)) goto err;
+    if (!add_to_build("st_main.c","st_main.o")) goto err;
     if (!nob_procs_wait_and_reset(&procs)) goto err;
 
     Nob_File_Paths files = {0};
