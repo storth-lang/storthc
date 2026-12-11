@@ -10,9 +10,11 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - name: Install Make and GCC
-      run: sudo apt-get install -y make nasm binutils gcc
-    - name: Build (make)
-      run: make
+      run: sudo apt-get install -y nasm binutils gcc
+    - name: Build (nob)
+      run: cc -o nob nob.c
+    - name: Build (storthc)
+      run: ./nob
     - name: Run tests
-      run: make test
+      run: ./nob test
 

@@ -14,6 +14,10 @@
 #define STORTHC_VERSION_MINOR 2
 #define STORTHC_VERSION_PATCH 2
 
+#define PREFIX(usr) temp_sprintf("%s/%s", (usr), ".local")
+#define INSTALL_DIR "bin"
+#define MODULES_DIR "modules"
+
 typedef struct {
     const char **items;
     size_t count, capacity;
