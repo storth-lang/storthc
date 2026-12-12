@@ -292,7 +292,18 @@ build:
 
     if (!add_to_build("backend/st_address_sanitizer.c","st_address_sanitizer.o")) goto err;
     if (!add_to_build("backend/st_dwarf.c","st_dwarf.o")) goto err;
-    if (!add_to_build("backend/st_nasm.c","st_nasm.o")) goto err;
+    {
+        const char *nasm_deps[] = {
+            SRC"/backend/st_nasm.c",
+            SRC"/backend/st_nasm_x86_64_linux.c",
+            SRC"/backend/st_nasm_x64_win32.c",
+        };
+        int stale = nob_needs_rebuild(BUILD"/st_nasm.o", nasm_deps, NOB_ARRAY_LEN(nasm_deps));
+        if (stale < 0) goto err;
+        opt.main_rebuild = stale;
+        if (!add_to_build("backend/st_nasm.c","st_nasm.o")) goto err;
+        opt.main_rebuild = false;
+    }
 
     opt.macros.enabled = true;
     opt.main_rebuild = true;

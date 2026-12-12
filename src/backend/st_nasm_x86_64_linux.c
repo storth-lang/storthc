@@ -45,7 +45,16 @@ static b8 ST_asm_name_reserved(ST_string_t name) {
     return 0;
 }
 
+static b8 ST_rename_main;
+
+static ST_string_t ST_sym_name(ST_string_t name) {
+    if (ST_rename_main && ST_string_eq_cstr(name, "main"))
+        return ST_cstr_to_str("storth_main");
+    return name;
+}
+
 static void ST_emit_sym(FILE *out, ST_string_t name) {
+    name = ST_sym_name(name);
     if (ST_asm_name_reserved(name))
         fputc('_', out);
     fprintf(out, ST_sv_fmt, ST_sv_args(name));
@@ -1174,10 +1183,11 @@ static void ST_generate_fn(FILE *out, ST_ir_fn_t *fn, ST_arena_t *arena,
     if (ctx.hidden_ret_off)
         fprintf(out, "    mov [rbp%+d], rdi\n", -(i32)ctx.hidden_ret_off);
 
+    ST_string_t sym = ST_sym_name(fn->name);
     u32 fn_idx = 0;
     if (dbg) {
         u32 file_idx = ST_dbg_intern_file(arena, dbg, fn->file);
-        fn_idx = ST_dbg_add_fn(arena, dbg, fn->name, fn->name, file_idx, fn->decl_line);
+        fn_idx = ST_dbg_add_fn(arena, dbg, fn->name, sym, file_idx, fn->decl_line);
     }
 
     ST_forrange(0, fn->blocks.count) {
@@ -1188,7 +1198,7 @@ static void ST_generate_fn(FILE *out, ST_ir_fn_t *fn, ST_arena_t *arena,
                 ST_string_t local_label = ST_nasm_local_label(arena, "Ldbgrow_", dbg->n_rows);
                 fprintf(out, "." ST_sv_fmt ":\n", ST_sv_args(local_label));
                 ST_string_t qualified =
-                    ST_nasm_qualified_label(arena, fn->name, local_label);
+                    ST_nasm_qualified_label(arena, sym, local_label);
                 ST_dbg_add_row(arena, dbg, qualified, dbg->fns[fn_idx].decl_file_idx, in->line,
                               in->col, fn_idx);
             }
@@ -1213,7 +1223,7 @@ static void ST_generate_fn(FILE *out, ST_ir_fn_t *fn, ST_arena_t *arena,
     if (dbg) {
         ST_string_t end_local = ST_nasm_local_label(arena, "Ldbgend_", fn_idx);
         fprintf(out, "." ST_sv_fmt ":\n", ST_sv_args(end_local));
-        ST_string_t qualified_end = ST_nasm_qualified_label(arena, fn->name, end_local);
+        ST_string_t qualified_end = ST_nasm_qualified_label(arena, sym, end_local);
         ST_dbg_set_fn_end_label(dbg, fn_idx, qualified_end);
     }
 }
@@ -1224,6 +1234,7 @@ static b8 ST_nasm_generate_linux(FILE *out, ST_ir_module_t *m, ST_string_t src, 
     ST_unused(file);
     if (out == NULL)
         out = stdout;
+    ST_rename_main = emit_entry;
     fprintf(out, "BITS 64\n");
     ST_generate_strs(out, m);
     ST_generate_tinfos(out, m);
@@ -1247,12 +1258,19 @@ static b8 ST_nasm_generate_linux(FILE *out, ST_ir_module_t *m, ST_string_t src, 
         ST_ir_fn_t *main_fn = ST_ir_module_find_fn(m, ST_cstr_to_str("main"));
         b8 main_wants_args = main_fn && main_fn->ty && main_fn->ty->params.count == 1;
 
-        fprintf(out, "\nextern exit\n");
-        fprintf(out, "\nglobal _start\n");
-        fprintf(out, "\n_start:\n");
+        fprintf(out, "\nglobal main\n");
+        fprintf(out, "\nmain:\n");
         if (main_wants_args) {
-            fprintf(out, "      mov r12, [rsp]              ; argc\n");
-            fprintf(out, "      lea r13, [rsp+8]             ; argv\n");
+            fprintf(out, "      push rbp\n");
+            fprintf(out, "      mov rbp, rsp\n");
+            fprintf(out, "      push rbx\n");
+            fprintf(out, "      push r12\n");
+            fprintf(out, "      push r13\n");
+            fprintf(out, "      push r14\n");
+            fprintf(out, "      push r15\n");
+            fprintf(out, "      sub rsp, 8\n");
+            fprintf(out, "      mov r12, rdi                 ; argc\n");
+            fprintf(out, "      mov r13, rsi                 ; argv\n");
             fprintf(out, "      mov rax, r12\n");
             fprintf(out, "      imul rax, 16\n");
             fprintf(out, "      sub rsp, rax                 ; argc * sizeof(string)\n");
@@ -1280,12 +1298,18 @@ static b8 ST_nasm_generate_linux(FILE *out, ST_ir_module_t *m, ST_string_t src, 
             fprintf(out, ".argv_done:\n");
             fprintf(out, "      mov rdi, r14                 ; args.ptr\n");
             fprintf(out, "      mov rsi, r12                 ; args.len\n");
+            fprintf(out, "      call storth_main\n");
+            fprintf(out, "      lea rsp, [rbp-40]\n");
+            fprintf(out, "      pop r15\n");
+            fprintf(out, "      pop r14\n");
+            fprintf(out, "      pop r13\n");
+            fprintf(out, "      pop r12\n");
+            fprintf(out, "      pop rbx\n");
+            fprintf(out, "      pop rbp\n");
+            fprintf(out, "      ret\n");
+        } else {
+            fprintf(out, "      jmp storth_main\n");
         }
-        fprintf(out, "      call main\n");
-        fprintf(out, "      mov rdi, rax\n");
-        fprintf(out, "      and rsp, -16\n");
-        fprintf(out, "      call exit wrt ..plt\n");
-        fprintf(out, "      hlt\n");
     }
     return 1;
 }

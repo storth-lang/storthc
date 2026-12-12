@@ -240,14 +240,22 @@ static b8 st_is_file(const char *path) {
 
 // @note: A usable musl root has lib/libc.a and lib/libc.so
 static b8 st_musl_root_ok(const char *root) {
+    static const char *need[] = {"libc.a", "libc.so", "crt1.o", "crti.o", "crtn.o"};
     char p[4096];
     if (!root || !*root)
         return 0;
-    snprintf(p, sizeof(p), "%s/lib/libc.a", root);
-    if (!st_is_file(p))
-        return 0;
-    snprintf(p, sizeof(p), "%s/lib/libc.so", root);
-    return st_is_file(p);
+    for (size_t i = 0; i < sizeof(need) / sizeof(need[0]); i++) {
+        snprintf(p, sizeof(p), "%s/lib/%s", root, need[i]);
+        if (!st_is_file(p))
+            return 0;
+    }
+    return 1;
+}
+
+static const char *st_musl_lib(ST_arena_t *arena, const char *root, const char *name) {
+    char *p = ST_arena_push(arena, strlen(root) + strlen(name) + sizeof("/lib/"));
+    sprintf(p, "%s/lib/%s", root, name);
+    return p;
 }
 
 static const char *st_find_musl_root(ST_arena_t *arena) {
@@ -255,7 +263,7 @@ static const char *st_find_musl_root(ST_arena_t *arena) {
     if (env && *env) {
         if (st_musl_root_ok(env))
             return env;
-        st_error("$STORTHC_MUSL_ROOT='%s' is not a musl root (needs lib/libc.a and lib/libc.so)", env);
+        st_error("$STORTHC_MUSL_ROOT='%s' is not a musl root (needs lib/libc.a, libc.so, crt1.o, crti.o, crtn.o)", env);
         return NULL;
     }
     if (st_musl_root_ok(ST_MUSL_ROOT))
@@ -303,7 +311,7 @@ static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_p
     opt.args[n++] = "legacy_stdio_definitions.lib";
 #else
     // Dynamic executable against our own musl, with musl's loader (<root>/lib/libc.so)
-    // as the interpreter. The emitted _start is ours, so crt1.o is not linked.
+    // as the interpreter. musl's crt1.o provides _start and calls the emitted `main`.
     const char *root = st_find_musl_root(arena);
     if (!root)
         return 0;
@@ -318,9 +326,12 @@ static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_p
     opt.args[n++] = interp;
     opt.args[n++] = "-z";
     opt.args[n++] = "noexecstack";
+    opt.args[n++] = st_musl_lib(arena, root, "crt1.o");
+    opt.args[n++] = st_musl_lib(arena, root, "crti.o");
     opt.args[n++] = obj_path;
     opt.args[n++] = libdir;
     opt.args[n++] = "-lc";
+    opt.args[n++] = st_musl_lib(arena, root, "crtn.o");
 #endif
     if (ldflags)
         for (u32 i = 0; i < ldflags->count && n < MAX_ARGS; i++)
