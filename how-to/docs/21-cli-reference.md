@@ -20,10 +20,10 @@
 
 `--noopt` skips the IR optimizer (see below) for `build`/`run`/`dump ir`. `--optstats` prints what it removed.
 
-A lone `-` followed by more arguments passes everything after it straight to `ld`, for `build` and `run`:
+`--linker "<flags>"` (or `--linker="<flags>"`) passes extra inputs and flags to `ld`, for `build` and `run`. The value is one string split on spaces (no quoting, so paths with spaces are not supported). The old `-` rest syntax is gone:
 
 ```
-storthc run main.st - -lm
+storthc run main.st --linker="foo.o -lraylib"
 ```
 
 ## The IR optimizer

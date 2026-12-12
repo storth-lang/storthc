@@ -330,18 +330,32 @@ static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_p
     opt.args[n++] = st_musl_lib(arena, root, "crti.o");
     opt.args[n++] = obj_path;
     opt.args[n++] = libdir;
+    if (ldflags)
+        for (u32 i = 0; i < ldflags->count && n < MAX_ARGS - 4; i++)
+            opt.args[n++] = ldflags->items[i];
     opt.args[n++] = "-lc";
     opt.args[n++] = st_musl_lib(arena, root, "crtn.o");
 #endif
+#ifdef _WIN32
     if (ldflags)
         for (u32 i = 0; i < ldflags->count && n < MAX_ARGS; i++)
-#ifdef _WIN32
             opt.args[n++] = st_translate_win_ldflag(arena, ldflags->items[i]);
-#else
-            opt.args[n++] = ldflags->items[i];
 #endif
     ST_append_process_opt(procs, opt);
     return 1;
+}
+
+static void st_split_flags(ST_arena_t *arena, const char *s, strings_t *out) {
+    if (!s)
+        return;
+    size_t len = strlen(s);
+    char *buf = ST_arena_push(arena, len + 1);
+    memcpy(buf, s, len + 1);
+    out->items = ST_arena_push(arena, sizeof(char *) * (len / 2 + 2));
+    out->count = 0;
+    for (char *t = strtok(buf, " \t\n"); t; t = strtok(NULL, " \t\n"))
+        out->items[out->count++] = t;
+    out->capacity = out->count;
 }
 
 static void st_print_summary(double t_frontend, double t_middle, double t_backend_write,
@@ -692,6 +706,8 @@ int main(int argc, char **argv) {
         "Skip per-instruction debug-info collection during codegen (faster "
         "assembly, but a crash reports a raw address instead of a "
         "symbolicated file:line)";
+    const char *linker_desc =
+        "Extra linker inputs and flags as ONE string, split on spaces: --linker=\"foo.o -lraylib\"";
     const char *quiet_desc = "Suppress the timing summary (useful for snapshot-testing output)";
     const char *import_dir_desc =
         "Add a directory to search for '#import' modules. Relative paths are resolved against "
@@ -712,8 +728,8 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(build, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(build, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build, "import_dir", import_dir_desc, &import_dirs);
-    cli_rest(build, "Extra flags passed through to the linker (after a lone '-')",
-             &build_ldflags);
+    char *linker_build = NULL;
+    cli_create_flag_string(build, "linker", linker_desc, &linker_build);
 
     command_t *run = cli_command(root, "run", "Build an executable and run it");
     char *src_run = NULL, *out_run = NULL;
@@ -726,7 +742,8 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(run, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(run, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(run, "import_dir", import_dir_desc, &import_dirs);
-    cli_rest(run, "Extra flags passed through to the linker (after a lone '-')", &run_ldflags);
+    char *linker_run = NULL;
+    cli_create_flag_string(run, "linker", linker_desc, &linker_run);
 
     command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
 #ifdef ST_BIND_GENERATOR
@@ -771,15 +788,16 @@ int main(int argc, char **argv) {
             st_error("-c (object file) and -s (assembly) are mutually exclusive");
         else {
             st_stage_t stage = emit_asm ? ST_STAGE_ASM : emit_obj ? ST_STAGE_OBJ : ST_STAGE_EXE;
+            st_split_flags(arena, linker_build, &build_ldflags);
             ok = st_compile(arena, src_build, stage, out_build, &build_ldflags, &import_dirs, NULL,
                             no_debug, quiet);
         }
     }
-    else if (active == run)
+    else if (active == run) {
+        st_split_flags(arena, linker_run, &run_ldflags);
         ok = st_compile(arena, src_run, ST_STAGE_RUN, out_run, &run_ldflags, &import_dirs,
                         &run_exit_code, no_debug, quiet);
-
-    else if (active == bind) {
+    } else if (active == bind) {
 #if ST_BIND_GENERATOR
 	char *err = NULL;
 	char *generated = stbind_generate_string(src_bind, (const char **)clang_flags.items,
