@@ -1,8 +1,14 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "st_module.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "../utils/platform/st_platform.h"
 #include "../utils/st_string.h"
@@ -114,6 +120,22 @@ static b8 ST_mod_resolve(ST_arena_t *arena, ST_string_t importer_dir, ST_string_
         if (ST_access_file(ST_mod_cstr(arena, candidate)) == 0) {
             *out_path = ST_abs_path(arena, ST_mod_cstr(arena, candidate));
             return 1;
+        }
+    }
+
+    // TASK(20261212-041122): Find the equivalent for readlin in windows
+    char exe[4096];
+    ssize_t en = readlink("/proc/self/exe", exe, sizeof(exe) - 16);
+    if (en > 0) {
+        exe[en] = 0;
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            strcpy(slash, "/../modules");
+            candidate = ST_mod_module_file(arena, exe, name);
+            if (ST_access_file(ST_mod_cstr(arena, candidate)) == 0) {
+                *out_path = ST_abs_path(arena, ST_mod_cstr(arena, candidate));
+                return 1;
+            }
         }
     }
 

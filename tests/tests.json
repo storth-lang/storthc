@@ -299,5 +299,47 @@
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
+    },
+    {
+        "case": "44-const-basic",
+        "expected_stdout": "42 -7\n3.500000 1\nq 1000000\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "45-const-array-size",
+        "expected_stdout": "0 22 4\n12\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "46-const-expr",
+        "expected_stdout": "16 60 255 34\n2 1000 3.000000\n4\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "47-const-scopes",
+        "expected_stdout": "0 10 15\n28\n5\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "48-const-loop-bounds",
+        "expected_stdout": "33\n2 6 11\nabove\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "49-const-typed",
+        "expected_stdout": "200 5000000000\n0.250000 0.500000\n144 3735928559 -2147483647\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
     }
 ]

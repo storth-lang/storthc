@@ -500,6 +500,10 @@ static cli_status_t cli_set_flag(cli_t *cli, command_t *cmd, cli_flag_t *flag, c
         case CLI_STRING_LIST: {
             strings_t *list = flag->value;
 
+            if (value) {
+                da_append(&cli->arena, list, (char *)value);
+                break;
+            }
             while (*index + 1 < argc) {
                 char *next = argv[*index + 1];
                 if (next[0] == '-')
@@ -541,13 +545,16 @@ static cli_status_t cli_parse_commands(command_t *cmd, int argc, char **argv, in
         }
 
         if (arg[0] == '-' && arg[1] == '-') {
+            char *value = strchr(arg + 2, '=');
+            if (value)
+                *value++ = 0;
             cli_flag_t *flag = cli_find_flag(cmd, arg + 2);
             if (!flag) {
                 fprintf(stderr, "%s: unknown option '%s'\n", cmd->cli->program, arg);
                 return CLI_ERROR;
             }
 
-            cli_status_t status = cli_set_flag(cmd->cli, cmd, flag, NULL, cursor, argc, argv);
+            cli_status_t status = cli_set_flag(cmd->cli, cmd, flag, value, cursor, argc, argv);
             if (status != CLI_OK)
                 return status;
 

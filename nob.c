@@ -114,6 +114,36 @@ defer:
     return ok;
 }
 
+bool sync_build_mode(const char *mode) {
+    const char *stamp = BUILD"/.mode";
+    String_Builder old = {0};
+    bool same = nob_file_exists(stamp) == 1 && read_entire_file(stamp, &old) &&
+                old.count == strlen(mode) && memcmp(old.items, mode, old.count) == 0;
+    nob_da_free(old);
+    if (same) return true;
+    Nob_File_Paths files = {0};
+    if (!nob_read_entire_dir(BUILD, &files)) return false;
+    for (size_t i = 0; i < files.count; ++i) {
+        if (!nob_sv_end_with(nob_sv_from_cstr(files.items[i]), ".o")) continue;
+        if (!nob_delete_file(temp_sprintf("%s/%s", BUILD, files.items[i]))) return false;
+    }
+    return write_entire_file(stamp, mode, strlen(mode));
+}
+
+const char *system_crt_dir(Cmd *cmd, String_Builder *sb) {
+    const char *tmp = temp_sprintf("%s/crtdir.txt", BUILD);
+    cmd_append(cmd, "cc", "-print-file-name=crt1.o");
+    if (!cmd_run(cmd, .stdout_path = tmp)) return NULL;
+    if (!read_entire_file(tmp, sb)) return NULL;
+    while (sb->count > 0 && (sb->items[sb->count - 1] == '\n' || sb->items[sb->count - 1] == '\r'))
+        sb->count--;
+    sb_append_null(sb);
+    char *slash = strrchr(sb->items, '/');
+    if (!slash) return NULL;
+    *slash = 0;
+    return nob_delete_file(tmp) ? sb->items : NULL;
+}
+
 void compiler_set(Cmd *cmd, bool release, bool debug, Macro_t macros) {
     cmd->count = 0;
     cmd_append(cmd, CC);
@@ -204,16 +234,25 @@ int main(int argc, char **argv) {
     const char *prog = shift(argv, argc);
     bool test = false;
     bool clean= false;
+    bool install = false;
+    bool dynamic = false;
+    bool system_lib = false;
 
     while (argc > 0) {
         const char *arg = shift(argv, argc);
         if (strcmp(arg, "test") == 0) {
             test = true;
+        } else if (strcmp(arg, "--dynamic") == 0) {
+            dynamic = true;
+        } else if (strcmp(arg, "--system-lib") == 0) {
+            system_lib = true;
+        } else if (strcmp(arg, "install") == 0) {
+            install = true;
         } else if (strcmp(arg, "clean") == 0) {
             clean = true;
         } else if (strcmp(arg, "help") == 0) {
             nob_log(ERROR, "unknown argument: %s", arg);
-            nob_log(INFO, "usage: %s <Optional> [test]", prog);
+            nob_log(INFO, "usage: %s <Optional> [test] [install] [clean] [--dynamic] [--system-lib]", prog);
             goto err;
         } else {
             goto build;
@@ -226,8 +265,16 @@ int main(int argc, char **argv) {
     }
 
 build:
-    if (!unpack_and_build_musl(&cmd)) goto err;
-    CC = temp_sprintf("%s/%s/musl-build/root/bin/musl-gcc", nob_get_current_dir_temp(), BUILD);
+    String_Builder crt_sb = {0};
+    const char *crt_dir = NULL;
+    if (!sync_build_mode(system_lib ? "system" : dynamic ? "musl-dynamic" : "musl-static")) goto err;
+    if (system_lib) {
+        crt_dir = system_crt_dir(&cmd, &crt_sb);
+        if (!crt_dir) goto err;
+    } else {
+        if (!unpack_and_build_musl(&cmd)) goto err;
+        CC = temp_sprintf("%s/%s/musl-build/root/bin/musl-gcc", nob_get_current_dir_temp(), BUILD);
+    }
 
     // NOTE: default configuration
     const char *hash = git_hash(&cmd, &sb);
@@ -249,7 +296,12 @@ build:
 
 
     add_str_macro_to_build(&opt.macros, "STORTHC_GIT_HASH", hash);
-    add_str_macro_to_build(&opt.macros, "ST_MUSL_ROOT", musl_root);
+    if (system_lib) {
+        add_int_macro_to_build(&opt.macros, "ST_SYSTEM_LIBC", 1);
+        add_str_macro_to_build(&opt.macros, "ST_SYS_CRT_DIR", crt_dir);
+    } else {
+        add_str_macro_to_build(&opt.macros, "ST_MUSL_ROOT", musl_root);
+    }
 
     add_int_macro_to_build(&opt.macros, "STORTHC_VERSION_MAJOR", STORTHC_VERSION_MAJOR);
     add_int_macro_to_build(&opt.macros, "STORTHC_VERSION_MINOR", STORTHC_VERSION_MINOR);
@@ -292,7 +344,18 @@ build:
 
     if (!add_to_build("backend/st_address_sanitizer.c","st_address_sanitizer.o")) goto err;
     if (!add_to_build("backend/st_dwarf.c","st_dwarf.o")) goto err;
-    if (!add_to_build("backend/st_nasm.c","st_nasm.o")) goto err;
+    {
+        const char *nasm_deps[] = {
+            SRC"/backend/st_nasm.c",
+            SRC"/backend/st_nasm_x86_64_linux.c",
+            SRC"/backend/st_nasm_x64_win32.c",
+        };
+        int stale = nob_needs_rebuild(BUILD"/st_nasm.o", nasm_deps, NOB_ARRAY_LEN(nasm_deps));
+        if (stale < 0) goto err;
+        opt.main_rebuild = stale;
+        if (!add_to_build("backend/st_nasm.c","st_nasm.o")) goto err;
+        opt.main_rebuild = false;
+    }
 
     opt.macros.enabled = true;
     opt.main_rebuild = true;
@@ -309,12 +372,38 @@ build:
         da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
     }
 
-    da_append(&opt.others, "-static");
+    if (!dynamic && !system_lib) da_append(&opt.others, "-static");
+    if (system_lib) da_append(&opt.others, "-lm");
     opt.src = false;
     opt.obj = false;
     if (!add_file_for_build(&cmd, NULL, NULL, TARGET, opt)) goto err;
 
     nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TARGET, BUILD);
+
+    if (install) {
+        const char *home = getenv("HOME");
+        const char *prefix = getenv("STORTH_PREFIX");
+        if (!prefix || !*prefix) {
+            if (!home) { nob_log(NOB_ERROR, "HOME is not set and STORTH_PREFIX is empty"); goto err; }
+            prefix = temp_sprintf("%s/.local/storth", home);
+        }
+        const char *dirs[] = {"bin", "lib", "modules", "include"};
+        cmd_append(&cmd, "mkdir", "-p");
+        for (size_t i = 0; i < NOB_ARRAY_LEN(dirs); ++i) cmd_append(&cmd, temp_sprintf("%s/%s", prefix, dirs[i]));
+        if (!cmd_run(&cmd)) goto err;
+        cmd_append(&cmd, "cp", BUILD"/"TARGET, temp_sprintf("%s/bin/"TARGET, prefix));
+        if (!cmd_run(&cmd)) goto err;
+        const char *root = temp_sprintf("%s/musl-build/root", BUILD);
+        if (!system_lib) {
+            cmd_append(&cmd, "cp", "-a", temp_sprintf("%s/lib/.", root), temp_sprintf("%s/lib", prefix));
+            if (!cmd_run(&cmd)) goto err;
+            cmd_append(&cmd, "cp", "-a", temp_sprintf("%s/include/.", root), temp_sprintf("%s/include", prefix));
+            if (!cmd_run(&cmd)) goto err;
+        }
+        cmd_append(&cmd, "cp", "-a", "modules/.", temp_sprintf("%s/modules", prefix));
+        if (!cmd_run(&cmd)) goto err;
+        nob_log(NOB_INFO, "installed to %s (add %s/bin to PATH)", prefix, prefix);
+    }
 
     if (test) {
         const char *test_exe_obj = temp_sprintf("%s/%s.o", BUILD, TEST_TARGET);
@@ -332,7 +421,8 @@ build:
         opt.src = false;
         opt.obj = false;
         da_append(&opt.others, test_exe_obj);
-        da_append(&opt.others, "-static");
+        if (!dynamic && !system_lib) da_append(&opt.others, "-static");
+        if (system_lib) da_append(&opt.others, "-lm");
         if (!add_file_for_build(&cmd, NULL, NULL, TEST_TARGET, opt)) goto err;
         else nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TEST_TARGET, BUILD);
 

@@ -12,10 +12,10 @@ storthc run main.st
 
 `main.st` needs a `pub fn main() -> i32`. Its return value becomes the process exit code.
 
-`-o <path>` sets the output executable's location. Anything after a lone `-` gets passed straight through to the linker (`ld`):
+`-o <path>` sets the output executable's location. `--linker` takes one quoted string of extra linker inputs and flags, split on spaces, and passes it to the linker (`ld`):
 
 ```
-storthc run main.st - -lm -lX11
+storthc run main.st --linker="foo.o -lraylib -L/opt/raylib/lib"
 ```
 
 ## build

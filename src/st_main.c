@@ -1,5 +1,6 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #endif
 
 #include <stdarg.h>
@@ -60,6 +61,19 @@
 // $STORTHC_MUSL_ROOT overrides it; else we try 'musl-build/root' next to the compiler exe.
 #ifndef ST_MUSL_ROOT
 #define ST_MUSL_ROOT ""
+#endif
+#ifndef ST_SYSTEM_LIBC
+#define ST_SYSTEM_LIBC 0
+#endif
+#ifndef ST_SYS_CRT_DIR
+#define ST_SYS_CRT_DIR "/usr/lib"
+#endif
+#ifndef ST_SYS_INTERP
+#if defined(__aarch64__)
+#define ST_SYS_INTERP "/lib/ld-linux-aarch64.so.1"
+#else
+#define ST_SYS_INTERP "/lib64/ld-linux-x86-64.so.2"
+#endif
 #endif
 
 #define ST_STR2(x) #x
@@ -232,7 +246,7 @@ static const char *st_translate_win_ldflag(ST_arena_t *arena, const char *flag) 
 }
 #endif
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !ST_SYSTEM_LIBC
 static b8 st_is_file(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && S_ISREG(st.st_mode);
@@ -240,14 +254,22 @@ static b8 st_is_file(const char *path) {
 
 // @note: A usable musl root has lib/libc.a and lib/libc.so
 static b8 st_musl_root_ok(const char *root) {
+    static const char *need[] = {"libc.a", "libc.so", "crt1.o", "crti.o", "crtn.o"};
     char p[4096];
     if (!root || !*root)
         return 0;
-    snprintf(p, sizeof(p), "%s/lib/libc.a", root);
-    if (!st_is_file(p))
-        return 0;
-    snprintf(p, sizeof(p), "%s/lib/libc.so", root);
-    return st_is_file(p);
+    for (size_t i = 0; i < sizeof(need) / sizeof(need[0]); i++) {
+        snprintf(p, sizeof(p), "%s/lib/%s", root, need[i]);
+        if (!st_is_file(p))
+            return 0;
+    }
+    return 1;
+}
+
+static const char *st_musl_lib(ST_arena_t *arena, const char *root, const char *name) {
+    char *p = ST_arena_push(arena, strlen(root) + strlen(name) + sizeof("/lib/"));
+    sprintf(p, "%s/lib/%s", root, name);
+    return p;
 }
 
 static const char *st_find_musl_root(ST_arena_t *arena) {
@@ -255,7 +277,7 @@ static const char *st_find_musl_root(ST_arena_t *arena) {
     if (env && *env) {
         if (st_musl_root_ok(env))
             return env;
-        st_error("$STORTHC_MUSL_ROOT='%s' is not a musl root (needs lib/libc.a and lib/libc.so)", env);
+        st_error("$STORTHC_MUSL_ROOT='%s' is not a musl root (needs lib/libc.a, libc.so, crt1.o, crti.o, crtn.o)", env);
         return NULL;
     }
     if (st_musl_root_ok(ST_MUSL_ROOT))
@@ -272,13 +294,19 @@ static const char *st_find_musl_root(ST_arena_t *arena) {
             sprintf(cand, "%s/musl-build/root", exe);
             if (st_musl_root_ok(cand))
                 return cand;
+            cand = ST_arena_push(arena, strlen(exe) + sizeof("/.."));
+            sprintf(cand, "%s/..", exe);
+            if (st_musl_root_ok(cand))
+                return cand;
         }
     }
-    st_error("could not find musl (looked in $STORTHC_MUSL_ROOT, '%s', <compiler dir>/musl-build/root). "
+    st_error("could not find musl (looked in $STORTHC_MUSL_ROOT, '%s', <compiler dir>/musl-build/root, <compiler dir>/..). "
              "Run ./nob to build it.", ST_MUSL_ROOT);
     return NULL;
 }
 #endif
+
+static bool g_static_link;
 
 static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_path,
                          const char *obj_path, strings_t *ldflags) {
@@ -301,12 +329,35 @@ static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_p
     opt.args[n++] = "vcruntime.lib";
     opt.args[n++] = "ucrt.lib";
     opt.args[n++] = "legacy_stdio_definitions.lib";
+#elif ST_SYSTEM_LIBC
+    ST_unused(arena);
+    if (g_static_link) {
+        st_error("--static is not supported with a system libc build");
+        return 0;
+    }
+    opt.args[n++] = "ld";
+    opt.args[n++] = "-o";
+    opt.args[n++] = out_path;
+    opt.args[n++] = "--dynamic-linker=" ST_SYS_INTERP;
+    opt.args[n++] = "-z";
+    opt.args[n++] = "noexecstack";
+    opt.args[n++] = ST_SYS_CRT_DIR "/crt1.o";
+    opt.args[n++] = ST_SYS_CRT_DIR "/crti.o";
+    opt.args[n++] = obj_path;
+    opt.args[n++] = "-L" ST_SYS_CRT_DIR;
+    if (ldflags)
+        for (u32 i = 0; i < ldflags->count && n < MAX_ARGS - 4; i++)
+            opt.args[n++] = ldflags->items[i];
+    opt.args[n++] = "-lc";
+    opt.args[n++] = ST_SYS_CRT_DIR "/crtn.o";
 #else
-    // Dynamic executable against our own musl, with musl's loader (<root>/lib/libc.so)
-    // as the interpreter. The emitted _start is ours, so crt1.o is not linked.
+    // Against our own musl: dynamic by default (loader <root>/lib/libc.so), fully static with --static.
     const char *root = st_find_musl_root(arena);
     if (!root)
         return 0;
+    char *real_root = realpath(root, NULL);
+    if (real_root)
+        root = real_root;
     char *libdir = ST_arena_push(arena, strlen(root) + sizeof("-L/lib"));
     sprintf(libdir, "-L%s/lib", root);
     char *interp = ST_arena_push(arena, strlen(root) + sizeof("--dynamic-linker=/lib/libc.so"));
@@ -315,22 +366,39 @@ static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_p
     opt.args[n++] = "ld";
     opt.args[n++] = "-o";
     opt.args[n++] = out_path;
-    opt.args[n++] = interp;
+    opt.args[n++] = g_static_link ? "-static" : interp;
     opt.args[n++] = "-z";
     opt.args[n++] = "noexecstack";
+    opt.args[n++] = st_musl_lib(arena, root, "crt1.o");
+    opt.args[n++] = st_musl_lib(arena, root, "crti.o");
     opt.args[n++] = obj_path;
     opt.args[n++] = libdir;
+    if (ldflags)
+        for (u32 i = 0; i < ldflags->count && n < MAX_ARGS - 4; i++)
+            opt.args[n++] = ldflags->items[i];
     opt.args[n++] = "-lc";
+    opt.args[n++] = st_musl_lib(arena, root, "crtn.o");
 #endif
+#ifdef _WIN32
     if (ldflags)
         for (u32 i = 0; i < ldflags->count && n < MAX_ARGS; i++)
-#ifdef _WIN32
             opt.args[n++] = st_translate_win_ldflag(arena, ldflags->items[i]);
-#else
-            opt.args[n++] = ldflags->items[i];
 #endif
     ST_append_process_opt(procs, opt);
     return 1;
+}
+
+static void st_split_flags(ST_arena_t *arena, const char *s, strings_t *out) {
+    if (!s)
+        return;
+    size_t len = strlen(s);
+    char *buf = ST_arena_push(arena, len + 1);
+    memcpy(buf, s, len + 1);
+    out->items = ST_arena_push(arena, sizeof(char *) * (len / 2 + 2));
+    out->count = 0;
+    for (char *t = strtok(buf, " \t\n"); t; t = strtok(NULL, " \t\n"))
+        out->items[out->count++] = t;
+    out->capacity = out->count;
 }
 
 static void st_print_summary(double t_frontend, double t_middle, double t_backend_write,
@@ -673,7 +741,7 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(dump_ir, "optstats", optstats_desc, &g_opt_stats);
 
     command_t *build = cli_command(
-        root, "build", "Build source into an executable (-c: object file, -s: NASM assembly)");
+        root, "build", "Build source into an executable");
 
     bool no_debug = false, quiet = false, emit_obj = false, emit_asm = false;
     strings_t import_dirs = {0};
@@ -681,6 +749,9 @@ int main(int argc, char **argv) {
         "Skip per-instruction debug-info collection during codegen (faster "
         "assembly, but a crash reports a raw address instead of a "
         "symbolicated file:line)";
+    const char *static_desc = "Link a fully static executable (default: dynamic)";
+    const char *linker_desc =
+        "Extra linker inputs and flags as ONE string, split on spaces: --linker=\"foo.o -lraylib\"";
     const char *quiet_desc = "Suppress the timing summary (useful for snapshot-testing output)";
     const char *import_dir_desc =
         "Add a directory to search for '#import' modules. Relative paths are resolved against "
@@ -698,11 +769,12 @@ int main(int argc, char **argv) {
     cli_alias(build, "asm", 's');
     cli_create_flag_bool(build, "nodebug", nodebug_desc, &no_debug);
     cli_create_flag_bool(build, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(build, "static", static_desc, &g_static_link);
     cli_create_flag_bool(build, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(build, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build, "import_dir", import_dir_desc, &import_dirs);
-    cli_rest(build, "Extra flags passed through to the linker (after a lone '-')",
-             &build_ldflags);
+    char *linker_build = NULL;
+    cli_create_flag_string(build, "linker", linker_desc, &linker_build);
 
     command_t *run = cli_command(root, "run", "Build an executable and run it");
     char *src_run = NULL, *out_run = NULL;
@@ -712,10 +784,12 @@ int main(int argc, char **argv) {
     cli_alias(run, "output", 'o');
     cli_create_flag_bool(run, "nodebug", nodebug_desc, &no_debug);
     cli_create_flag_bool(run, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(run, "static", static_desc, &g_static_link);
     cli_create_flag_bool(run, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(run, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(run, "import_dir", import_dir_desc, &import_dirs);
-    cli_rest(run, "Extra flags passed through to the linker (after a lone '-')", &run_ldflags);
+    char *linker_run = NULL;
+    cli_create_flag_string(run, "linker", linker_desc, &linker_run);
 
     command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
 #ifdef ST_BIND_GENERATOR
@@ -760,15 +834,16 @@ int main(int argc, char **argv) {
             st_error("-c (object file) and -s (assembly) are mutually exclusive");
         else {
             st_stage_t stage = emit_asm ? ST_STAGE_ASM : emit_obj ? ST_STAGE_OBJ : ST_STAGE_EXE;
+            st_split_flags(arena, linker_build, &build_ldflags);
             ok = st_compile(arena, src_build, stage, out_build, &build_ldflags, &import_dirs, NULL,
                             no_debug, quiet);
         }
     }
-    else if (active == run)
+    else if (active == run) {
+        st_split_flags(arena, linker_run, &run_ldflags);
         ok = st_compile(arena, src_run, ST_STAGE_RUN, out_run, &run_ldflags, &import_dirs,
                         &run_exit_code, no_debug, quiet);
-
-    else if (active == bind) {
+    } else if (active == bind) {
 #if ST_BIND_GENERATOR
 	char *err = NULL;
 	char *generated = stbind_generate_string(src_bind, (const char **)clang_flags.items,
