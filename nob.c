@@ -204,16 +204,19 @@ int main(int argc, char **argv) {
     const char *prog = shift(argv, argc);
     bool test = false;
     bool clean= false;
+    bool install = false;
 
     while (argc > 0) {
         const char *arg = shift(argv, argc);
         if (strcmp(arg, "test") == 0) {
             test = true;
+        } else if (strcmp(arg, "install") == 0) {
+            install = true;
         } else if (strcmp(arg, "clean") == 0) {
             clean = true;
         } else if (strcmp(arg, "help") == 0) {
             nob_log(ERROR, "unknown argument: %s", arg);
-            nob_log(INFO, "usage: %s <Optional> [test]", prog);
+            nob_log(INFO, "usage: %s <Optional> [test] [install] [clean]", prog);
             goto err;
         } else {
             goto build;
@@ -326,6 +329,29 @@ build:
     if (!add_file_for_build(&cmd, NULL, NULL, TARGET, opt)) goto err;
 
     nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TARGET, BUILD);
+
+    if (install) {
+        const char *home = getenv("HOME");
+        const char *prefix = getenv("STORTH_PREFIX");
+        if (!prefix || !*prefix) {
+            if (!home) { nob_log(NOB_ERROR, "HOME is not set and STORTH_PREFIX is empty"); goto err; }
+            prefix = temp_sprintf("%s/.local/storth", home);
+        }
+        const char *dirs[] = {"bin", "lib", "modules", "include"};
+        cmd_append(&cmd, "mkdir", "-p");
+        for (size_t i = 0; i < NOB_ARRAY_LEN(dirs); ++i) cmd_append(&cmd, temp_sprintf("%s/%s", prefix, dirs[i]));
+        if (!cmd_run(&cmd)) goto err;
+        cmd_append(&cmd, "cp", BUILD"/"TARGET, temp_sprintf("%s/bin/"TARGET, prefix));
+        if (!cmd_run(&cmd)) goto err;
+        const char *root = temp_sprintf("%s/musl-build/root", BUILD);
+        cmd_append(&cmd, "cp", "-a", temp_sprintf("%s/lib/.", root), temp_sprintf("%s/lib", prefix));
+        if (!cmd_run(&cmd)) goto err;
+        cmd_append(&cmd, "cp", "-a", temp_sprintf("%s/include/.", root), temp_sprintf("%s/include", prefix));
+        if (!cmd_run(&cmd)) goto err;
+        cmd_append(&cmd, "cp", "-a", "modules/.", temp_sprintf("%s/modules", prefix));
+        if (!cmd_run(&cmd)) goto err;
+        nob_log(NOB_INFO, "installed to %s (add %s/bin to PATH)", prefix, prefix);
+    }
 
     if (test) {
         const char *test_exe_obj = temp_sprintf("%s/%s.o", BUILD, TEST_TARGET);
