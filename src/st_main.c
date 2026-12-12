@@ -272,9 +272,13 @@ static const char *st_find_musl_root(ST_arena_t *arena) {
             sprintf(cand, "%s/musl-build/root", exe);
             if (st_musl_root_ok(cand))
                 return cand;
+            cand = ST_arena_push(arena, strlen(exe) + sizeof("/.."));
+            sprintf(cand, "%s/..", exe);
+            if (st_musl_root_ok(cand))
+                return cand;
         }
     }
-    st_error("could not find musl (looked in $STORTHC_MUSL_ROOT, '%s', <compiler dir>/musl-build/root). "
+    st_error("could not find musl (looked in $STORTHC_MUSL_ROOT, '%s', <compiler dir>/musl-build/root, <compiler dir>/..). "
              "Run ./nob to build it.", ST_MUSL_ROOT);
     return NULL;
 }
@@ -673,7 +677,7 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(dump_ir, "optstats", optstats_desc, &g_opt_stats);
 
     command_t *build = cli_command(
-        root, "build", "Build source into an executable (-c: object file, -s: NASM assembly)");
+        root, "build", "Build source into an executable");
 
     bool no_debug = false, quiet = false, emit_obj = false, emit_asm = false;
     strings_t import_dirs = {0};
