@@ -97,6 +97,7 @@ bool unpack_and_build_musl(Cmd *cmd) {
     if (!nob_set_current_dir(build_dir)) return false;
 
     cmd_append(cmd, temp_sprintf("%s/configure", src_dir),
+                "CC=gcc",
                temp_sprintf("--prefix=%s", prefix),
                temp_sprintf("--syslibdir=%s/lib", prefix),
                "--enable-shared", "--enable-static");
