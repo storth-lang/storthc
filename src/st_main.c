@@ -1,5 +1,6 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #endif
 
 #include <stdarg.h>
@@ -60,6 +61,19 @@
 // $STORTHC_MUSL_ROOT overrides it; else we try 'musl-build/root' next to the compiler exe.
 #ifndef ST_MUSL_ROOT
 #define ST_MUSL_ROOT ""
+#endif
+#ifndef ST_SYSTEM_LIBC
+#define ST_SYSTEM_LIBC 0
+#endif
+#ifndef ST_SYS_CRT_DIR
+#define ST_SYS_CRT_DIR "/usr/lib"
+#endif
+#ifndef ST_SYS_INTERP
+#if defined(__aarch64__)
+#define ST_SYS_INTERP "/lib/ld-linux-aarch64.so.1"
+#else
+#define ST_SYS_INTERP "/lib64/ld-linux-x86-64.so.2"
+#endif
 #endif
 
 #define ST_STR2(x) #x
@@ -232,7 +246,7 @@ static const char *st_translate_win_ldflag(ST_arena_t *arena, const char *flag) 
 }
 #endif
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !ST_SYSTEM_LIBC
 static b8 st_is_file(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && S_ISREG(st.st_mode);
@@ -292,6 +306,8 @@ static const char *st_find_musl_root(ST_arena_t *arena) {
 }
 #endif
 
+static bool g_static_link;
+
 static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_path,
                          const char *obj_path, strings_t *ldflags) {
     ST_proc_opt_t opt = {0};
@@ -313,12 +329,35 @@ static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_p
     opt.args[n++] = "vcruntime.lib";
     opt.args[n++] = "ucrt.lib";
     opt.args[n++] = "legacy_stdio_definitions.lib";
+#elif ST_SYSTEM_LIBC
+    ST_unused(arena);
+    if (g_static_link) {
+        st_error("--static is not supported with a system libc build");
+        return 0;
+    }
+    opt.args[n++] = "ld";
+    opt.args[n++] = "-o";
+    opt.args[n++] = out_path;
+    opt.args[n++] = "--dynamic-linker=" ST_SYS_INTERP;
+    opt.args[n++] = "-z";
+    opt.args[n++] = "noexecstack";
+    opt.args[n++] = ST_SYS_CRT_DIR "/crt1.o";
+    opt.args[n++] = ST_SYS_CRT_DIR "/crti.o";
+    opt.args[n++] = obj_path;
+    opt.args[n++] = "-L" ST_SYS_CRT_DIR;
+    if (ldflags)
+        for (u32 i = 0; i < ldflags->count && n < MAX_ARGS - 4; i++)
+            opt.args[n++] = ldflags->items[i];
+    opt.args[n++] = "-lc";
+    opt.args[n++] = ST_SYS_CRT_DIR "/crtn.o";
 #else
-    // Dynamic executable against our own musl, with musl's loader (<root>/lib/libc.so)
-    // as the interpreter. musl's crt1.o provides _start and calls the emitted `main`.
+    // Against our own musl: dynamic by default (loader <root>/lib/libc.so), fully static with --static.
     const char *root = st_find_musl_root(arena);
     if (!root)
         return 0;
+    char *real_root = realpath(root, NULL);
+    if (real_root)
+        root = real_root;
     char *libdir = ST_arena_push(arena, strlen(root) + sizeof("-L/lib"));
     sprintf(libdir, "-L%s/lib", root);
     char *interp = ST_arena_push(arena, strlen(root) + sizeof("--dynamic-linker=/lib/libc.so"));
@@ -327,7 +366,7 @@ static b8 st_append_link(ST_arena_t *arena, ST_procs_t *procs, const char *out_p
     opt.args[n++] = "ld";
     opt.args[n++] = "-o";
     opt.args[n++] = out_path;
-    opt.args[n++] = interp;
+    opt.args[n++] = g_static_link ? "-static" : interp;
     opt.args[n++] = "-z";
     opt.args[n++] = "noexecstack";
     opt.args[n++] = st_musl_lib(arena, root, "crt1.o");
@@ -710,6 +749,7 @@ int main(int argc, char **argv) {
         "Skip per-instruction debug-info collection during codegen (faster "
         "assembly, but a crash reports a raw address instead of a "
         "symbolicated file:line)";
+    const char *static_desc = "Link a fully static executable (default: dynamic)";
     const char *linker_desc =
         "Extra linker inputs and flags as ONE string, split on spaces: --linker=\"foo.o -lraylib\"";
     const char *quiet_desc = "Suppress the timing summary (useful for snapshot-testing output)";
@@ -729,6 +769,7 @@ int main(int argc, char **argv) {
     cli_alias(build, "asm", 's');
     cli_create_flag_bool(build, "nodebug", nodebug_desc, &no_debug);
     cli_create_flag_bool(build, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(build, "static", static_desc, &g_static_link);
     cli_create_flag_bool(build, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(build, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build, "import_dir", import_dir_desc, &import_dirs);
@@ -743,6 +784,7 @@ int main(int argc, char **argv) {
     cli_alias(run, "output", 'o');
     cli_create_flag_bool(run, "nodebug", nodebug_desc, &no_debug);
     cli_create_flag_bool(run, "quiet", quiet_desc, &quiet);
+    cli_create_flag_bool(run, "static", static_desc, &g_static_link);
     cli_create_flag_bool(run, "noopt", noopt_desc, &g_no_opt);
     cli_create_flag_bool(run, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(run, "import_dir", import_dir_desc, &import_dirs);
