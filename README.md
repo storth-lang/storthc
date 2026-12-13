@@ -19,8 +19,17 @@ As long as you have a c compiler building it is self explanatory. You just run m
 customize what you want like installation prefix you can do that from there since there is not a single centralized help yet.
 
 ```sh
-make -j$(nproc)
+cc nob.c -o nob
+./nob
 ```
+
+If you are on Nixos
+```sh
+nix develop
+cc nob.c -o nob
+./nob
+```
+
 
 ### Windows
 
