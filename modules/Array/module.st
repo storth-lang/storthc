@@ -126,5 +126,12 @@ pub fn sum(arr: [..]$T) -> $T {
     return r;
 }
 
+pub fn array_contains(array: []$T, c: $T) -> bool {
+    for a: array {
+        if a == c then return true;
+    }
+    return false;
+}
+
 #import "Mem";
 

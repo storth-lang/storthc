@@ -52,6 +52,12 @@ pub impl String_Builder {
         self.add_to_builder(...args);
     }
 
+    fn append(self: *Self, c: char) {
+        self.reserve(sizeof(c));
+        self.data[self.count] = c;
+        self.count += 1;
+    }
+
     fn to_string(self: Self) -> string {
         return string {
             ptr = self.data,

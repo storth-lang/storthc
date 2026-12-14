@@ -1,8 +1,11 @@
+// TODO: Logging errors and correct results.
+
 struct Linux { }
 pub trait Directory($T) {
     self = *$T;
     fn read(self: *Self, path : string) -> ([]string, bool);
     fn get_current(self: *Self) -> Option(string);
+    fn create(self: *Self, path: string) -> bool;
 }
 
 pub dir := Directory(Linux) {
@@ -31,4 +34,3 @@ pub dir := Directory(Linux) {
         return .Some(to_string(directory));
     }
 };
-

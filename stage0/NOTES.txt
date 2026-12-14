@@ -1,0 +1,13 @@
+# Stage 0
+
+This is stage 0 of storthc compiler with all of its capabilities. Do note that this is very early and this might mess up with the default
+stuff of the compiler.
+
+Instruction
+
+To build it all you have to do is:
+`
+$ storthc run build.st
+`
+
+This will do a unity build instead of the usual incremental build of the compiler.

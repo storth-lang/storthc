@@ -279,7 +279,7 @@ build:
 
     // NOTE: default configuration
     const char *hash = git_hash(&cmd, &sb);
-    static int bind_generator = 0;
+    static int bind_generator = 1;
     static int stack_size = 256 * 1024 * 1024;
     const char *musl_root = temp_sprintf("%s/%s/musl-build/root", nob_get_current_dir_temp(), BUILD);
 
@@ -447,3 +447,4 @@ err:
 // TASK(20261211-110511): Add proper module path and install option support.
 // TASK(20261211-110512): Make this cli flag parser self explorable
 // TASK(20261210-115419): Packaging and musl part of my source code
+// TASK(20261214-011121): Add llvm-config build facility built into nob.
