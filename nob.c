@@ -279,7 +279,7 @@ build:
 
     // NOTE: default configuration
     const char *hash = git_hash(&cmd, &sb);
-    static int bind_generator = 1;
+    static int bind_generator = 0;
     static int stack_size = 256 * 1024 * 1024;
     const char *musl_root = temp_sprintf("%s/%s/musl-build/root", nob_get_current_dir_temp(), BUILD);
 

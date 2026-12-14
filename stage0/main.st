@@ -1,18 +1,26 @@
 pub fn main() -> i32 {
     path :: "main.st";
     buffer, ok := fs.read(path);
+    tokens : [..]Token;
     if !ok then return 1;
-    lexer := Lexer { src = buffer.to_string(), file = path};
+    lexer := Lexer { buffer.to_string(), 0, path };
     while true {
         token := lexer.next();
         if token.is_none() then break;
+        array_add(&tokens, token.unwrap());
         println("{}", token.unwrap());
     }
+
+    p: Parser = { tokens, 0 };
+    if p.parse() { println("Parse Ok"); }
+    else { println("Parse Error"); }
+
     return 0;
 }
 
-
 #load "lexer.st";
+#load "error.st";
+#load "parser.st";
 
 #import "Io";
 #import "Core";

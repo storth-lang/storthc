@@ -5,6 +5,36 @@ union Token {
     Identifier(string);
     Symbol(string);
     Invalid(char);
+    Eof;
+}
+
+enum Keyword {
+    Pub;
+    Fn;
+    Count;
+}
+
+fn keyword_list() -> []string {
+    // TODO: Use temporary allocator
+    keywords :[..]string;
+    for i: 0..cast(i32)Keyword.Count {
+        name := enum_name(cast(Keyword)i);
+        array_add(&keywords, to_lower(name));
+    }
+
+    return keywords;
+}
+
+impl Token {
+    // TASK(20261214-102931): Bug the ir does not seal only one valid case even though it should!
+    fn is_keyword(self: *Self, keyword: string) -> bool {
+        if self {
+            case Identifier(kw) { if kw == keyword then return true; }
+            default { return false; }
+        }
+
+        return false;
+    }
 }
 
 // TASK(20261214-011522): We will use arena later
@@ -14,7 +44,20 @@ struct Lexer {
     file: string;
     line: u32;
     col: u32;
+    error: LexerError;
+    diag: Diagnostic;
 }
+
+trait LexerError($E) {
+    self = *$E;
+    fn error_at(self: *Self, fmt: string, args: []any) -> void;
+}
+
+error := LexerError(Lexer) {
+    fn error_at(self: *Self, fmt: string, args: []any) -> void {
+        handle.error_at(&self.diag, fmt, args);
+    }
+};
 
 impl Lexer {
     fn peek(self: *Self, n : u32 = 0) -> Option(char) {
@@ -148,6 +191,8 @@ impl Lexer {
     }
 
     fn next(self: *Self) -> Option(Token) {
+        self.set_error(error);
+
         self.skip_whitespace();
         if self.pos >= cast(u32)self.src.len then return .None;
 
@@ -158,9 +203,12 @@ impl Lexer {
         if c == '"' then return .Some(self.lex_string());
         return .Some(.Invalid(self.advance()));
     }
+
+    fn set_error(self: *Self, err: LexerError) {
+        self.error = err;
+    }
 }
 
 fn is_symbol(c: char) -> bool {
     return contains("+-*/%=!<> &|^~?:;,(){}[].#", c) and c != ' ';
 }
-

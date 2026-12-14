@@ -45,22 +45,6 @@ pub impl Option {
             case None { return val; }
         }
     }
-
-    pub fn operator ==(self: Self, value: Option($T)) -> bool {
-        v : $T;
-        if self {
-            case Some(va) then v = va;
-            case None then return false;
-        }
-
-        if value {
-            case Some(va) {
-                if v == va then return true;
-            }
-            case None { return false; }
-        }
-        return false;
-    }
 }
 
 pub union Result {

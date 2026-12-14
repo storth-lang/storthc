@@ -167,6 +167,19 @@ pub fn split(xs: *string, n: i64) -> string {
     return new_str[..n];
 }
 
+pub fn to_lower(str: string) -> string {
+    lower: String_Builder;
+    for c: str {
+        if c >= 'A' and c <= 'Z' {
+            bytes := cast(i64)c + (cast(i64)'a' - cast(i64)'A');
+            lower.append(cast(char)bytes);
+        } else  {
+            lower.append(c);
+        }
+    }
+    return lower.to_string();
+}
+
 #load "String_Builder.st";
 
 #import "Array";

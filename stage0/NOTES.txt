@@ -11,3 +11,8 @@ $ storthc run build.st
 `
 
 This will do a unity build instead of the usual incremental build of the compiler.
+
+Optional types should be used everywhere.
+
+I need to have an error Interface where I can confidently do all the things so that both lexer parser and ast have the same interface and that same.
+Interface handles coloring and what not. To do interface extension I already have a todo.

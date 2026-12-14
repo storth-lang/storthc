@@ -48,5 +48,5 @@ pub fn get_allocator() -> Allocator {
 #load "Temp_Allocator.st";
 
 #import "Libc";
-#import "Error";
+#import "Core";
 #import "Prelude";

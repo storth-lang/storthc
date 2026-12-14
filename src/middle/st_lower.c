@@ -916,6 +916,75 @@ static void ST_lower_struct_copy(ST_lower_ctx_t *c, ST_ir_inst_t *dst, i32 doff,
     }
 }
 
+static ST_ty_t *ST_lower_union_payload_ty(ST_lower_ctx_t *c, ST_ty_t *ut, u32 idx) {
+    if (idx < ut->variant_tys.count) {
+        return ut->variant_tys.items[idx];
+    }
+
+    ST_variant_spec_t *v = &ut->decl->tag_union.variants.items[idx];
+    return v->payload ? ST_lower_tyexpr(c, v->payload) : NULL;
+}
+
+static ST_ir_inst_t *ST_lower_agg_eq(ST_lower_ctx_t *c, ST_ir_inst_t *la, i32 lo, ST_ir_inst_t *ra,
+                                     i32 ro, ST_ty_t *ty, ST_ty_t *boolty, u32 line, u32 col);
+
+static ST_ir_inst_t *ST_lower_union_eq(ST_lower_ctx_t *c, ST_ir_inst_t *la, i32 lo, ST_ir_inst_t *ra,
+                                       i32 ro, ST_ty_t *ut, ST_ty_t *boolty, u32 line, u32 col) {
+    ST_ty_t *tagty = c->sema->tys.prim[ST_ti64];
+    ST_ir_inst_t *ltag = ST_ir_load(c->cur, tagty, ST_lower_field_ptr(c, la, lo, tagty, line, col), line, col);
+    ST_ir_inst_t *rtag = ST_ir_load(c->cur, tagty, ST_lower_field_ptr(c, ra, ro, tagty, line, col), line, col);
+    ST_ir_inst_t *tag_eq = ST_ir_binop(c->cur, ST_IR_ICMP_EQ, boolty, ltag, rtag, line, col);
+
+    u32 nvar = ut->decl ? ut->decl->tag_union.variants.count : 0;
+    u32 last = 0;
+    b8 any_payload = 0;
+
+    ST_forrange(0, nvar) {
+        if (ST_lower_union_payload_ty(c, ut, i)) {
+            any_payload = 1;
+            last = i;
+        }
+    }
+
+    if (!any_payload) return tag_eq;
+
+    void *key = ST_arena_push(c->arena, 1);
+    ST_ir_block_t *disp_b = ST_ir_block_new(c->fn, "union_eq_dis");
+    ST_ir_block_t *join_b = ST_ir_block_new(c->fn, "union_eq_end");
+
+    ST_ir_write_var(c->cur, key, tag_eq);
+    ST_ir_term_condbr(c->cur, tag_eq, disp_b, join_b, line, col);
+    ST_ir_block_seal(disp_b);
+
+    c->cur = disp_b;
+    ST_ir_write_var(c->cur, key, ST_ir_const_int(c->cur, boolty, 1));
+    ST_forrange(0, nvar) {
+        ST_ty_t *pt = ST_lower_union_payload_ty(c, ut, i);
+        if (!pt) continue;
+
+        ST_ir_block_t *var_b = ST_ir_block_new(c->fn, "union_eq_var");
+        ST_ir_block_t *next_b = i == last ? join_b : ST_ir_block_new(c->fn, "union_eq_next");
+        ST_ir_inst_t *is_v = ST_ir_binop(c->cur, ST_IR_ICMP_EQ, boolty, ltag,
+                                         ST_ir_const_int(c->cur, tagty, (i64)i), line, col);
+        ST_ir_term_condbr(c->cur, is_v, var_b, next_b, line, col);
+        ST_ir_block_seal(var_b);
+
+        c->cur = var_b;
+        ST_ir_inst_t *pe = ST_lower_agg_eq(c, la, lo + 8, ra, ro + 8, pt, boolty, line, col);
+        ST_ir_write_var(c->cur, key, pe);
+        if (!ST_ir_block_is_terminated(c->cur))
+            ST_ir_term_br(c->cur, join_b, line, col);
+
+        if (next_b != join_b) {
+            ST_ir_block_seal(next_b);
+            c->cur = next_b;
+        }
+    }
+
+    ST_ir_block_seal(join_b);
+    c->cur = join_b;
+    return ST_ir_read_var(c->cur, key, boolty);
+}
 
 // Structural equality of two aggregates stored at (la + lo) and (ra + ro).
 // Returns a boolean-typed inst that is 1 when every field compares equal.
@@ -952,6 +1021,10 @@ static ST_ir_inst_t *ST_lower_agg_eq(ST_lower_ctx_t *c, ST_ir_inst_t *la, i32 lo
         return ST_ir_binop(c->cur, ST_ty_is_float(ty) ? ST_IR_FCMP_EQ : ST_IR_ICMP_EQ, boolty, lv, rv,
                            line, col);
     }
+    if (ty->kind == ST_TY_TAG_UNION) {
+        return ST_lower_union_eq(c, la, lo, ra, ro, ty, boolty, line, col);
+    }
+
     ST_diag_error(&c->diag, line, col,
                   "internal: '==' on this field type (slice, dynamic array or %s) isn't lowered yet",
                   ST_keyword_names[ST_kunion]);
@@ -961,6 +1034,8 @@ static ST_ir_inst_t *ST_lower_agg_eq(ST_lower_ctx_t *c, ST_ir_inst_t *la, i32 lo
 static ST_ir_inst_t *ST_lower_agg_operand_addr(ST_lower_ctx_t *c, ST_expr_t *e) {
     if (e->kind == ST_EX_STRUCT_LIT && e->ty && e->ty->kind == ST_TY_STRUCT)
         return ST_lower_struct_addr(c, e, e->ty);
+    if (ST_lower_is_union_construct(e))
+        return ST_lower_union_construct_addr(c, e);
     return ST_lower_lvalue_addr(c, e);
 }
 
@@ -2545,7 +2620,8 @@ static ST_ir_inst_t *ST_lower_expr_impl(ST_lower_ctx_t *c, ST_expr_t *e) {
                                    ST_ir_const_int(c->cur, e->ty, 0), e->line, e->col);
             }
 
-            if (e->bin.l->ty && (e->bin.l->ty->kind == ST_TY_STRUCT || e->bin.l->ty->kind == ST_TY_ARRAY) &&
+            if (e->bin.l->ty && (e->bin.l->ty->kind == ST_TY_STRUCT || e->bin.l->ty->kind == ST_TY_ARRAY
+                                 || e->bin.l->ty->kind == ST_TY_TAG_UNION) &&
                 (ST_string_eq_cstr(e->bin.op, "==") || ST_string_eq_cstr(e->bin.op, "!="))) {
                 ST_ir_inst_t *la = ST_lower_agg_operand_addr(c, e->bin.l);
                 ST_ir_inst_t *ra = ST_lower_agg_operand_addr(c, e->bin.r);

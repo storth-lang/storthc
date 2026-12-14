@@ -1,7 +1,5 @@
 pub fn main() -> i32 {
     COMPILER_PATH :: "../build/storthc";
-    BUILD_DIR :: "build";
-    if !dir.create(BUILD_DIR) then return 1;
     str := "build";
     run := !false;
     if run then str = "run";
@@ -13,7 +11,7 @@ pub fn main() -> i32 {
         "..",
         "--quiet",
         "-o",
-        format("{}/{}", BUILD_DIR, "strothc-stage0")
+        "stage0"
     ];
     println("{}", cmd);
     process := run_process(cmd);

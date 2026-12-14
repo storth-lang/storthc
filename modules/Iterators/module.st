@@ -85,4 +85,4 @@ pub fn split(s: string, sep: char) -> [..]string {
 }
 
 #import "Array";
-#import "Error";
+#import "Core";

@@ -94,7 +94,7 @@ pub impl Table {
         if old != null then self.allocator.deallocate(old);
         self.entries.items = fresh;
         self.entries.capacity = cast(i64) new_cap;
-        self.entries.count = self.len; 
+        self.entries.count = self.len;
     }
 
     fn set(self: *Self, key: $K, value: $V, loc := #caller_location) {
@@ -168,7 +168,7 @@ pub impl Table {
     fn remove(self: *Self, key: $K) -> bool {
         slot := self.find(key);
         if slot == null then return false;
-        slot.hash = 1; 
+        slot.hash = 1;
         self.len -= 1;
         return true;
     }
@@ -279,7 +279,7 @@ pub fn for_expansion(self: *Table($K, $V), body: #body) {
 }
 
 #import "Mem";
-#import "Error";
+#import "Core";
 #import "Hash";
 #import "Array";
 #import "Prelude";
