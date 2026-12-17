@@ -19,7 +19,7 @@ fn print_color(color: Color) {
     }
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     print_color(.Red);
     bit_set : Permission = .Read | .Write;
     print("Size of Permission {} and bit mask is {}\n",

@@ -1,4 +1,4 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     xs_any : [..]any;
     defer array_reset(&xs_any);
     foo : []string = {"1", "2", "33"};

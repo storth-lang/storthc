@@ -1,8 +1,8 @@
-pub struct Iter {
+struct Iter {
     next: fn() -> Option($T);
 }
 
-pub fn iter(arr: [..]$T) -> Iter($T) {
+fn iter(arr: [..]$T) -> Iter($T) {
     st := cast(*i64) allocator.allocate(8).unwrap();
     *st = 0;
     return Iter($T) { next = fn() -> Option($T) |arr, st| {
@@ -13,7 +13,7 @@ pub fn iter(arr: [..]$T) -> Iter($T) {
     } };
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     xs : [..]i64;
     array_add(&xs, cast(i64) 1, cast(i64) 2, cast(i64) 3);
     it := iter(xs);
@@ -30,5 +30,4 @@ pub fn main() -> i32 {
 #import "Prelude";
 #import "Array";
 #import "Mem";
-#import "Error";
-
+#import "Core";

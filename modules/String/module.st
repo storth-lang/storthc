@@ -22,7 +22,7 @@ inclusive you can use '..=' operator.
     foo := str[..5];
     bar := "Bar Boba"[4..];
 
-@func: pub fn to_string(arr: []char) -> string;
+@func: fn to_string(arr: []char) -> string;
 @note: the to_string accepts either an array of characters and then
 converts them into a string. since this function accepts a slice passing
 a dynamic array of characters is also valid.
@@ -30,7 +30,7 @@ a dynamic array of characters is also valid.
     xs := ['h', 'e', 'l', 'l', 'o'];
     str := to_string(xs);
 
-@func: pub fn to_string(arr: *char) -> string;
+@func: fn to_string(arr: *char) -> string;
 @note: the to_string accepts a c string which is a character pointer and
 that obviously null terminated and converts that into a string.
 @example:
@@ -39,7 +39,7 @@ that obviously null terminated and converts that into a string.
 
     extern fn readline(c: *char) -> *char;
 
-@func: pub fn to_cstring(arr: string) -> *char;
+@func: fn to_cstring(arr: string) -> *char;
 @note: the to_cstring accepts a storth string then converts into a c
 string the reason we have this function instead of doing str.ptr in some
 senarios is that by default string will be passed as char* in a c
@@ -49,7 +49,7 @@ not in c know the type you should pass it as a to_cstring();
     str := "Hello world";
     printf("%s\n", to_cstring(str));
 
-@func: pub fn contains(s: string, c: char) -> bool;
+@func: fn contains(s: string, c: char) -> bool;
 @note: the contains function checks if a character exists with in the
 string it return a success(i.e. true) other wise it returns false.
 @example:
@@ -59,7 +59,7 @@ if xs {
 }
 
 // TASK(20261208-153829): make 'ends_with' accept a constained type of char[] and string
-@func: pub fn ends_with(buf: []char, str: string) -> bool;
+@func: fn ends_with(buf: []char, str: string) -> bool;
 @note: This function will iterate over the entire buffer and check if
 the last view of it is identical to str.
 @example:
@@ -70,7 +70,7 @@ the last view of it is identical to str.
     }
 
 // TASK(20261208-155236): Leaks memory internally make use of temp allocator or sth.
-@func: pub fn format(fmt: string, args: $T...) -> string;
+@func: fn format(fmt: string, args: $T...) -> string;
 @note: This function will accept a format specifier string with % and
 replaces the args in place similar to how sprintf from c does it.
 @example:
@@ -82,7 +82,7 @@ replaces the args in place similar to how sprintf from c does it.
     person: Person = {"aboba", 33};
     xs := format("This is % int % struct", 55, person);
 
-@func: pub fn split(str: string, c: $T(u8, char)) -> (string, string);
+@func: fn split(str: string, c: $T(u8, char)) -> (string, string);
 @note: This function accepts a separator that is a either a character
 or a u8 from which we see up until we find that char and slice the
 original string with out modifying it.
@@ -91,7 +91,7 @@ original string with out modifying it.
     foo: string;
     world, foo = split(world, '-');
 
-@func: pub fn split(xs: *string, n: char) -> string;
+@func: fn split(xs: *string, n: char) -> string;
 @note: This function accepts a separator that is a either a character
 or a u8 from which we see up until we find that char and slice the
 original string and modifying it.
@@ -102,32 +102,32 @@ original string and modifying it.
 // TASK(20261208-160535): Document string builder.
 */
 
-pub fn to_string(arr: []char) -> string {
+fn to_string(arr: []char) -> string {
     return string {
         ptr = arr.ptr,
         len = arr.len,
     };
 }
 
-pub fn to_string(arr: *char) -> string {
+fn to_string(arr: *char) -> string {
     return string {
         ptr = arr,
         len = strlen(arr),
     };
 }
 
-pub fn to_cstring(arr: string) -> *char {
+fn to_cstring(arr: string) -> *char {
     return cstr(arr);
 }
 
-pub fn contains(s: string, c: char) -> bool {
+fn contains(s: string, c: char) -> bool {
     for idk, character: s {
         if character == c then return true;
     }
     return false;
 }
 
-pub fn ends_with(buf: []char, str: string) -> bool {
+fn ends_with(buf: []char, str: string) -> bool {
     str_len := str.len - 1;
     buf_len := buf.len - 1;
     while str_len > 0 and buf_len > 0{
@@ -141,13 +141,13 @@ pub fn ends_with(buf: []char, str: string) -> bool {
     return true;
 }
 
-pub fn format(fmt: string, args: $T...) -> string {
+fn format(fmt: string, args: $T...) -> string {
     sb : String_Builder;
     format_to(&sb, format_sink, fmt, ...args);
     return sb.to_string();
 }
 
-pub fn split(str: string, c: $T(u8, char)) -> (string, string) {
+fn split(str: string, c: $T(u8, char)) -> (string, string) {
     i : i64 = 0;
     while i < str.len and str[i] != cast(char)c {
         i += 1;
@@ -157,7 +157,7 @@ pub fn split(str: string, c: $T(u8, char)) -> (string, string) {
     return new, rest;
 }
 
-pub fn split(xs: *string, n: i64) -> string {
+fn split(xs: *string, n: i64) -> string {
     if n > xs.len { n = xs.len; }
     new_str := *xs;
     *xs = string {
@@ -167,7 +167,7 @@ pub fn split(xs: *string, n: i64) -> string {
     return new_str[..n];
 }
 
-pub fn to_lower(str: string) -> string {
+fn to_lower(str: string) -> string {
     lower: String_Builder;
     for c: str {
         if c >= 'A' and c <= 'Z' {
@@ -178,6 +178,14 @@ pub fn to_lower(str: string) -> string {
         }
     }
     return lower.to_string();
+}
+
+fn ends_with(s: string, suffix: string) -> bool {
+    sl := cast(i64)s.len;
+    xl := cast(i64)suffix.len;
+    if xl > sl then return false;
+    start := sl - xl;
+    return s[start..sl] == suffix;
 }
 
 #load "String_Builder.st";

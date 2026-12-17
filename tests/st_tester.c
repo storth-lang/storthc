@@ -1,6 +1,6 @@
 // st_tester - snapshot test runner for storthc.
 //
-// Ported from tsoding/b's btest (https://github.com/tsoding/b, src/btest.rs).
+// Ported from tsoding/b's btest (https://git.com/tsoding/b, src/btest.rs).
 // Expectations live in a human readable, diff friendly JSON file (tests.json)
 // instead of an opaque binary blob. Self contained: libc + POSIX only.
 //
@@ -468,7 +468,7 @@ static char *replace_all(char *s, const char *from, const char *to) {
     return b.p ? b.p : xstrdup("");
 }
 
-// Strip ANSI escapes and scrub machine specific absolute paths so snapshots
+// Strip ANSI escapes and scmachine specific absolute paths so snapshots
 // are portable between checkouts. Consumes s.
 static char *normalize(char *s, const cfg_t *c) {
     s = replace_all(s, c->dir, "<tests>"); // tests dir lives inside root: do it first

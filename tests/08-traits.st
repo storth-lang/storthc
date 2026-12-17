@@ -30,7 +30,7 @@ fn CreateWindowEx(name: string, width: i32, height: i32) -> *void {
     return cast(*void)76;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     ui := Ui(X11) {
         fn create_window(name: string, width: i32,
                          height: i32) -> (bool, Self) {

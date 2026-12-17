@@ -1,4 +1,4 @@
-pub fn array_reserve(arr: *[..]$T, size: i32 = 256) -> void {
+fn array_reserve(arr: *[..]$T, size: i32 = 256) -> void {
     if arr.capacity == 0 {
         arr.capacity = cast(i64) size;
     } else {
@@ -10,7 +10,7 @@ pub fn array_reserve(arr: *[..]$T, size: i32 = 256) -> void {
     arr.items = allocator.reallocate(arr.items, bytes).unwrap();
 }
 
-pub fn array_push(arr: *[..]any, item: any) -> void {
+fn array_push(arr: *[..]any, item: any) -> void {
     if arr.count >= arr.capacity then array_reserve(arr);
     a := item;
     size := cast(u32) a.info.size;
@@ -23,13 +23,13 @@ pub fn array_push(arr: *[..]any, item: any) -> void {
     arr.count += 1;
 }
 
-pub fn array_push(arr: *[..]$T, item: $T) -> void {
+fn array_push(arr: *[..]$T, item: $T) -> void {
     if arr.count >= arr.capacity then array_reserve(arr);
     arr.items[arr.count] = item;
     arr.count += 1;
 }
 
-pub fn array_reset(arr: *[..]any) {
+fn array_reset(arr: *[..]any) {
     i : i64 = 0;
     while i < arr.count {
         allocator.deallocate(arr.items[i].data);
@@ -41,21 +41,21 @@ pub fn array_reset(arr: *[..]any) {
     arr.capacity = 0;
 }
 
-pub fn array_add(arr: *[..]$T) -> void { }
+fn array_add(arr: *[..]$T) -> void { }
 
-pub fn array_add(arr: *[..]$T, first: $T, rest: $U...) -> void {
+fn array_add(arr: *[..]$T, first: $T, rest: $U...) -> void {
     array_push(arr, first);
     array_add(arr, ...rest);
 }
 
-pub fn array_reset(arr: *[..]$T) {
+fn array_reset(arr: *[..]$T) {
     allocator.deallocate(arr.items);
     arr.items = null;
     arr.count = 0;
     arr.capacity = 0;
 }
 
-pub fn slice(array: []$T, start: i32, end: i32) -> []$T {
+fn slice(array: []$T, start: i32, end: i32) -> []$T {
     result : []$T;
     if start < 0 || start > end || cast(i64) end > array.len then return result;
 
@@ -69,19 +69,19 @@ pub fn slice(array: []$T, start: i32, end: i32) -> []$T {
     return result;
 }
 
-pub fn slice(array: *[]$T, start: i32, end: i32) -> void {
+fn slice(array: *[]$T, start: i32, end: i32) -> void {
     if start < 0 || start > end || array.ptr == null then return;
     if cast(i64) end > array.len then return;
     array.ptr = array.ptr + start;
     array.len = cast(i64) (end - start);
 }
 
-pub fn shift(array: *[]$T) -> void {
+fn shift(array: *[]$T) -> void {
     if array.len <= 0 then return;
     slice(array, 1, cast(i32) array.len);
 }
 
-pub fn reverse(arr: []$T) {
+fn reverse(arr: []$T) {
     start : i64 = 0;
     end := arr.len - 1;
     while start < end {
@@ -93,7 +93,7 @@ pub fn reverse(arr: []$T) {
     }
 }
 
-pub fn array_insert(arr: *[..]$T, index: i32, value: $T) {
+fn array_insert(arr: *[..]$T, index: i32, value: $T) {
     if index < 0 || cast(i64) index > arr.count then return;
     if arr.count >= arr.capacity then array_reserve(arr);
 
@@ -106,7 +106,7 @@ pub fn array_insert(arr: *[..]$T, index: i32, value: $T) {
     arr.count += 1;
 }
 
-pub fn product(arr: [..]$T) -> $T {
+fn product(arr: [..]$T) -> $T {
     r : $T = 1;
     i : i64 = 0;
     while i < arr.count {
@@ -116,7 +116,7 @@ pub fn product(arr: [..]$T) -> $T {
     return r;
 }
 
-pub fn sum(arr: [..]$T) -> $T {
+fn sum(arr: [..]$T) -> $T {
     r : $T = 0;
     i : i64 = 0;
     while i < arr.count {
@@ -126,7 +126,7 @@ pub fn sum(arr: [..]$T) -> $T {
     return r;
 }
 
-pub fn array_contains(array: []$T, c: $T) -> bool {
+fn array_contains(array: []$T, c: $T) -> bool {
     for a: array {
         if a == c then return true;
     }
@@ -134,4 +134,3 @@ pub fn array_contains(array: []$T, c: $T) -> bool {
 }
 
 #import "Mem";
-

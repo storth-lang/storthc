@@ -3,7 +3,7 @@
 
 struct P { x: i32; y: i32; }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     a := P{1, 2};
     b := P{1, 2};
     c := P{1, 3};

@@ -1,4 +1,4 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     xs : [..]i32;
     defer array_reset(&xs);
     array_add(&xs, 1);

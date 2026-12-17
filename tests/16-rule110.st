@@ -1,4 +1,4 @@
-pub fn main() -> i8 {
+fn main() -> i8 {
     WIDTH: i64 : 80;
     GEN: i64 : 40;
 

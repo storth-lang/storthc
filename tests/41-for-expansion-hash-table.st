@@ -1,14 +1,14 @@
 #import "Hash_Table";
 #import "Libc";
 
-pub fn find_value(t: *Table(i64, i64), want: i64) -> i64 {
+fn find_value(t: *Table(i64, i64), want: i64) -> i64 {
     for k, v: t {
         if v == want then return k;
     }
     return -1;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     t : Table(i64, i64);
     for i: 0..10 { t.set(cast(i64) i, cast(i64) i * 3); }
     t.remove(cast(i64) 4);

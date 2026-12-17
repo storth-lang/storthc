@@ -464,7 +464,7 @@ fn format_args(o: *Out, first: $T, rest: $U...) {
     format_args(o, ...rest);
 }
 
-pub fn print(fmt: string, args: $T...) {
+fn print(fmt: string, args: $T...) {
     o : Out;
     o.fd = 1;
     o.fmt = fmt;
@@ -472,7 +472,7 @@ pub fn print(fmt: string, args: $T...) {
     out_flush(&o);
 }
 
-pub fn println(fmt: string, args: $T...) {
+fn println(fmt: string, args: $T...) {
     o : Out;
     o.fd = 1;
     o.fmt = fmt;
@@ -481,7 +481,7 @@ pub fn println(fmt: string, args: $T...) {
     out_flush(&o);
 }
 
-pub fn format_to(sink: *void, write: $F, fmt: string, args: $T...) {
+fn format_to(sink: *void, write: $F, fmt: string, args: $T...) {
     o : Out;
     o.fd = -1;
     o.sink = sink;
@@ -491,7 +491,7 @@ pub fn format_to(sink: *void, write: $F, fmt: string, args: $T...) {
     out_flush(&o);
 }
 
-pub fn eprint(fmt: string, args: $T...) {
+fn eprint(fmt: string, args: $T...) {
     o : Out;
     o.fd = 2;
     o.fmt = fmt;
@@ -499,7 +499,7 @@ pub fn eprint(fmt: string, args: $T...) {
     out_flush(&o);
 }
 
-pub fn eprintln(fmt: string, args: $T...) {
+fn eprintln(fmt: string, args: $T...) {
     o : Out;
     o.fd = 2;
     o.fmt = fmt;
@@ -519,7 +519,7 @@ fn panic(type: logKind, loc: Source_Code_Location, fmt: string, args: $T...) -> 
     out_i64(&o, cast(i64) loc.column);
     out_str(&o, ": ");
     if type {
-        case .Todo then out_str(&o, "TODO: ");
+        case .Todo then out_str(&o, "TASK(20261217-201324): ");
         case .Error then out_str(&o, "ERROR: ");
         case .Assert then out_str(&o, "ASSERT: ");
     }
@@ -529,15 +529,15 @@ fn panic(type: logKind, loc: Source_Code_Location, fmt: string, args: $T...) -> 
     exit(1);
 }
 
-pub fn todo(msg: string, loc := #caller_location, args: $T...) -> noreturn {
+fn todo(msg: string, loc := #caller_location, args: $T...) -> noreturn {
     panic(logKind.Todo, loc, msg, ...args);
 }
 
-pub fn log_error(msg: string, loc := #caller_location, args: $T...) -> noreturn {
+fn log_error(msg: string, loc := #caller_location, args: $T...) -> noreturn {
     panic(logKind.Error, loc, msg, ...args);
 }
 
-pub fn assert(cond: bool, msg: string = "assertion failed", loc := #caller_location, args: $T...) -> void {
+fn assert(cond: bool, msg: string = "assertion failed", loc := #caller_location, args: $T...) -> void {
     if cond then return;
     panic(logKind.Assert, loc, msg, ...args);
 }

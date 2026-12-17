@@ -1,5 +1,10 @@
-pub fn main() -> i32 {
+#!/usr/bin/env ../build/storthc
+
+pub fn main(args: []string) -> i32 {
     COMPILER_PATH :: "../build/storthc";
+
+    rebuild(args);
+
     str := "build";
     run := !false;
     if run then str = "run";

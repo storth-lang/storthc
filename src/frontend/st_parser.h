@@ -36,6 +36,9 @@ typedef struct {
     ST_decls_t nested_fns;
     ST_impl_methods_t impl_methods;
     b8 impl_consumed;
+    b8 scope_file;
+    b8 scope_stack[16]; // TASK(20261217-201407): I need to make this as much as the user provides
+    u32 scope_depth; 
     ST_strings_t fn_name_stack;
     ST_strings_t type_params;
     ST_strings_t outer_generics; // generics of the enclosing fn while its body is parsed

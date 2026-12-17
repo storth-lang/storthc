@@ -4,20 +4,15 @@ enum Keyword {
     Count;
 }
 
-fn keyword_list() -> []string {
-    // TODO: Use temporary allocator
-    keywords :[..]string;
-    for i: 0..cast(i32)Keyword.Count {
-        name := enum_name(cast(Keyword)i);
-        array_add(&keywords, to_lower(name));
-    }
-
-    return keywords;
+pub fn enum_to_list(e: $T) -> []string {
+    println("{}", type_of(e));
+    eprint("Type {} is not an enumation\n", e);
+    exit(1);
 }
 
 pub fn main() -> i8 {
-    list := keyword_list();
-    println("{}", list);
+    // @TASK(20261217-201333): How the fuck is Keyword a string????
+    list := enum_to_list(Keyword);
     return 0;
 }
 

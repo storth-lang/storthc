@@ -1,11 +1,11 @@
-pub struct TempChunk {
+struct TempChunk {
     next: *TempChunk;
     capacity: u64;
     pos: u64;
     base: *u8;
 }
 
-pub struct Temp_Allocator {
+struct Temp_Allocator {
     head: *TempChunk;
     cur: *TempChunk;
     alloc: Allocator;

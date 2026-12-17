@@ -7,7 +7,7 @@ fn mk() -> []string {
     return r;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     h : H;
     h.items = ["p", "q", "r"];
     printf("%s %ld\n", h.items[2].ptr, h.items.len);

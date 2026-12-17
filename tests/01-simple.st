@@ -1,4 +1,4 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     print("Hello world\n");
     if true { printf("Aboba\n"); }
 

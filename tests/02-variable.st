@@ -1,4 +1,4 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     x :: 2;
 
     print("Hello world {}\n", x);

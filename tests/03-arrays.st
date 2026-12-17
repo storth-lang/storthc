@@ -1,4 +1,4 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     {
         xs : []u32 = { 1, 2, 3 };
         for x: xs { print("hello world {}\n", x); }

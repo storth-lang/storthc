@@ -1,11 +1,11 @@
-pub struct Flat_Pool {
+struct Flat_Pool {
     base      : *u8;
     used      : u64;
     capacity  : u64;
     allocator : Allocator;
 }
 
-pub impl Flat_Pool {
+impl Flat_Pool {
     fn init(allocator : Allocator = allocator, size : u64 = 1024 * 256,
             loc := #caller_location) -> Self {
         p := allocator.allocate(cast(u32)size);
@@ -58,4 +58,3 @@ pub impl Flat_Pool {
         return a;
     }
 }
-

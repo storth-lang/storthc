@@ -448,3 +448,4 @@ err:
 // TASK(20261211-110512): Make this cli flag parser self explorable
 // TASK(20261210-115419): Packaging and musl part of my source code
 // TASK(20261214-011121): Add llvm-config build facility built into nob.
+// TASK(20261216-145006): Make subcommands be combinable

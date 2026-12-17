@@ -1,11 +1,11 @@
-pub struct String_Builder {
+struct String_Builder {
     data: *char;
     count: u32;
     capacity: u32;
     allocator : Allocator;
 }
 
-pub impl String_Builder {
+impl String_Builder {
     fn reserve(self: *Self, size : u32 = 256) {
         self.allocator = allocator;
         if self.count >= self.capacity {

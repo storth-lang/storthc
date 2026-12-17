@@ -1,13 +1,13 @@
-// TODO: Logging errors and correct results.
+// TASK(20261217-201323): Logging errors and correct results.
 
 struct Linux { }
-pub trait Directory($T) {
+trait Directory($T) {
     self = *$T;
     fn read(self: *Self, path : string) -> ([]string, bool);
     fn get_current(self: *Self) -> Option(string);
 }
 
-pub dir := Directory(Linux) {
+dir := Directory(Linux) {
     fn read(self: *Self, path : string) -> ([]string, bool) {
         directory: [..]string;
         dire := opendir(path);

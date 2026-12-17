@@ -1,4 +1,4 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     printf("no newline, still flushed");
     return 0;
 }

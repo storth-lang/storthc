@@ -19,7 +19,7 @@ sink := Sink(Fd) {
     }
 };
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     f := sink.make(1);
     n := sink.write(&f, "written through Os.write\n");
     sink.close(&f);

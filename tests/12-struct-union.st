@@ -18,7 +18,7 @@ struct Pair #union #pack {
     b: [5]u8;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     x : Value;
     x.l = 0x1122334455667788;
 

@@ -6,7 +6,7 @@ CELLS :: WIDTH * HEIGHT;
 
 grid : [CELLS]i32;
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     local : [WIDTH + 1]i32;
     i := 0;
     while i < CELLS {

@@ -1,4 +1,4 @@
-pub fn run_process(argv: []string) -> bool {
+fn run_process(argv: []string) -> bool {
     pid: i32 = fork();
     if (pid == 0) {
         c_arg: [1024]*char;

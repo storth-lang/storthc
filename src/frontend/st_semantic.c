@@ -1,10 +1,12 @@
 #include <stdarg.h>
 
 #include "st_semantic.h"
+#include "st_ast.h"
 #include "st_lexer.h"
 #include "st_parser.h"
 #include "comptime/st_comptime.h"
 #include "comptime/st_comptime_compile.h"
+#include "st_types.h"
 
 static const char *ST_builtin_fns[] = {"typeof"};
 static ST_tys_t ST_builtin_rets;
@@ -6432,8 +6434,26 @@ static void ST_box_any(ST_sema_t *se, ST_expr_t **slot, ST_ty_t *to) {
 }
 
 static ST_ty_t *ST_type_cast(ST_sema_t *se, ST_expr_t *e) {
-    ST_ty_t *from = ST_type_expr(se, e->cast.operand);
+    ST_ty_t *from = NULL;
     ST_ty_t *to = ST_resolve_tyexpr(se, e->cast.to);
+    ST_expr_t *op = e->cast.operand;
+
+    if (to && to->kind == ST_TY_TAG_UNION &&
+        ST_lit_takes_expected(se, e->cast.operand, to)) {
+        if (op->kind != ST_EX_STRUCT_LIT || !op->struct_lit.synth_variant ||
+            op->struct_lit.inits.count != 1) {
+            // TASK(20261217-201405): Better error message
+            ST_diag_error(&se->diag, e->line, e->col, "Only variants with some payload are allowed");
+            return to;
+        }
+
+        from = ST_type_struct_lit(se, op, to);
+        op->ty = from;
+    }  else {
+        from = ST_type_expr(se, e->cast.operand);
+    }
+
+
     if (!from || !to)
         return to;
     if (ST_ty_coerces(se, from, to))
@@ -6452,7 +6472,8 @@ static ST_ty_t *ST_type_cast(ST_sema_t *se, ST_expr_t *e) {
         return to;
     if ((from->kind == ST_TY_FN || from->kind == ST_TY_PTR) &&
         (to->kind == ST_TY_FN || to->kind == ST_TY_PTR))
-        return to;
+      return to;
+
     if (ST_ty_is_any(se, from))
         return to;
 
@@ -7330,8 +7351,8 @@ static ST_ty_t *ST_type_expr(ST_sema_t *se, ST_expr_t *e) {
         ST_type_expr(se, e->tyop.operand);
         t = se->tys.typeid_ty;
         break;
-        
-        case ST_EX_TYPEINFO: { 
+
+        case ST_EX_TYPEINFO: {
             ST_ty_t *ot;
                         if (!e->tyop.te && e->tyop.operand && e->tyop.operand->kind == ST_EX_IDENT &&
                 ST_ident_denotes_type(se, e->tyop.operand)) {
@@ -9722,6 +9743,56 @@ static void ST_sema_enum_values(ST_sema_t *se, ST_decl_t *d) {
     }
 }
 
+static void ST_sema_wrap_void_main(ST_sema_t *se, ST_program_t *prog) {
+    ST_decl_t *user = NULL;
+    ST_forrange(0, prog->decls.count) {
+        ST_decl_t *d = prog->decls.items[i];
+        if (d && d->kind == ST_DE_FN && !d->fn.sig.is_comptime &&
+            !d->fn.is_prototype && ST_string_eq_cstr(d->name, "main")) {
+                user = d;
+                break;
+            }
+    }
+
+    if (!user || user->fn.sig.rets.count != 0)
+        return;
+
+    ST_arena_t *a = se->arena;
+    u32 line = user->line;
+    u32 col = user->col;
+    user->name = ST_cstr_to_str("storth_user_main");
+    ST_decl_t *w = ST_decl_new(a, ST_DE_FN, line, col);
+    w->name = ST_cstr_to_str("main");
+    w->file = user->file;
+    w->is_pub = 1;
+    w->fn.sig.params = user->fn.sig.params;
+    w->fn.sig.has_ret_ann = 1;
+    ST_tyexpr_t *i32_te = ST_tyexpr_new(a, ST_TE_NAME, line, col);
+    i32_te->name = ST_cstr_to_str("i32");
+    ST_da_append_arena(a, &w->fn.sig.rets, i32_te);
+
+    ST_expr_t *callee = ST_expr_new(a, ST_EX_IDENT, line, col);
+    callee->name = user->name;
+    ST_expr_t *call = ST_expr_new(a, ST_EX_CALL, line, col);
+    call->call.callee = callee;
+    ST_forrange(0, user->fn.sig.params.count) {
+        ST_expr_t *arg_expr = ST_expr_new(a, ST_EX_IDENT, line, col);
+        arg_expr->name = user->fn.sig.params.items[i].name;
+        ST_arg_t arg = { .value = arg_expr };
+        ST_da_append_arena(a, &call->call.args, arg);
+    }
+    ST_stmt_t *call_stmt = ST_stmt_new(a, ST_ST_EXPR, line, col);
+    call_stmt->expr = call;
+
+    ST_expr_t *zero = ST_expr_new(a, ST_EX_INT, line, col);
+    zero->ival = 0;
+    ST_stmt_t *ret = ST_stmt_new(a, ST_ST_RETURN, line, col);
+    ST_da_append_arena(a, &ret->ret.values, zero);
+    ST_da_append_arena(a, &w->fn.body, call_stmt);
+    ST_da_append_arena(a, &w->fn.body, ret);
+    ST_da_append_arena(a, &prog->decls, w);
+}
+
 static void ST_sema_types(ST_sema_t *se, ST_program_t *prog) {
     ST_forrange(0, prog->decls.count) {
         ST_decl_t *d = prog->decls.items[i];
@@ -9791,11 +9862,6 @@ static void ST_sema_types(ST_sema_t *se, ST_program_t *prog) {
             break;
             case ST_DE_FN:
             ST_build_fn_ty(se, sym, &d->fn.sig);
-            if (ST_string_eq_cstr(d->name, "main") && !d->is_pub)
-                ST_diag_error(&se->diag, d->line, d->col,
-                              "'main' must be declared 'pub': the backend only emits a "
-                              "'global' symbol for pub functions, and a non-pub main has no "
-                              "entry point to link against");
             break;
             case ST_DE_GLOBAL: {
                 ST_ty_t *dt = d->global_.te ? ST_resolve_tyexpr(se, d->global_.te) : NULL;
@@ -10569,15 +10635,8 @@ static void ST_sema_check_main(ST_sema_t *se, ST_program_t *prog) {
     if (!main_decl) {
         ST_diag_error(&se->diag, 1, 1,
                       "program has no 'main' function; add this:\n\n"
-                      "    pub fn main() -> i32 {\n"
-                      "        return 0;\n"
+                      "    fn main() {\n"
                       "    }\n");
-        return;
-    }
-
-    if (!main_decl->is_pub) {
-        ST_diag_error(&se->diag, main_decl->line, main_decl->col,
-                      "'main' must be declared 'pub'");
         return;
     }
 
@@ -10635,6 +10694,7 @@ b8 ST_sema_run(ST_arena_t *arena, ST_program_t *prog, ST_string_t src, ST_string
     ST_pending_default_erases = (ST_pending_default_erases_t){0};
     ST_sema_synth_type_info(se);
     ST_sema_synth_any(se);
+    ST_sema_wrap_void_main(se, prog);
     ST_sema_collect(se, prog);
     ST_sema_types(se, prog);
     ST_sema_check(se, prog);

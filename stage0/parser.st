@@ -3,7 +3,7 @@ struct Parser {
     pos: u32;
 }
 
-// TODO: @Bug index into a dynamic array fails at lowering which is weird
+// TASK(20261215-161743): @Bug index into a dynamic array fails at lowering which is weird
 impl Parser {
     fn peek(self: *Self) -> Option(Token) {
         if self.pos >= cast(u32)self.tokens.count then return .None;
@@ -69,7 +69,7 @@ impl Parser {
             if !self.parse_expression(precedence + 1) then return false;
         }
 
-        // TODO: Fix my semantic analysis so that it actally sees we are returning.
+        // TASK(20261217-201335): Fix my semantic analysis so that it actally sees we are returning.
         panic("Unreachable");
     }
 

@@ -1,10 +1,10 @@
-pub struct Entry {
+struct Entry {
     key: $K;
     value: $V;
     hash: u32;
 }
 
-pub struct Table {
+struct Table {
     entries: [..]Entry($K, $V);
     cmp_fn: fn(a: $K, b: $K) -> bool;
     hash_fn: fn(key: $K) -> u32;
@@ -18,7 +18,7 @@ fn cmp(a: $K, b: $K) -> bool {
     return a == b;
 }
 
-pub impl Table {
+impl Table {
     fn init(self: *Self, alloc: Allocator = allocator) {
         self.allocator = alloc;
     }
@@ -269,7 +269,7 @@ pub impl Table {
 
 }
 
-pub fn for_expansion(self: *Table($K, $V), body: #body) {
+fn for_expansion(self: *Table($K, $V), body: #body) {
     i : i64 = 0;
     while i < self.entries.capacity {
         e := &self.entries.items[i];

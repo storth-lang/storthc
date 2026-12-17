@@ -26,7 +26,7 @@ fn outer() -> i32 {
     return helper(g(4));
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     dbl := fn(x: i32) -> i32 { return x * 2; };
     print("dbl: {}\n", dbl(21));
 
@@ -35,7 +35,7 @@ pub fn main() -> i32 {
 
     print("immediate: {}\n", fn(x: i32) -> i32 { return x * 3; }(3));
 
-    op := Op{ name = "sub", run = fn(a: i32, b: i32) -> i32 { return a - b; } };
+    op := Op{ name = "", run = fn(a: i32, b: i32) -> i32 { return a - b; } };
     print("struct: {}\n", op.run(10, 3));
     fns : [2]fn(x: i32) -> i32;
     fns[0] = fn(x: i32) -> i32 { return x + 10; };

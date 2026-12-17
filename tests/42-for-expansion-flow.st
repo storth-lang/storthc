@@ -18,7 +18,7 @@ fn for_expansion(bx: Box, body: #body) {
     body(tmp, bx.b);
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     c : Counter;
     c.n = 4;
     for i: c {

@@ -1,4 +1,4 @@
-pub trait Allocator($T) {
+trait Allocator($T) {
    self = *$T;
     fn reallocate(self: *Self, ptr: *void, size : u32) -> Option(*void);
     fn allocate(self: *Self, size : u32) -> Option(*void);
@@ -9,7 +9,7 @@ pub trait Allocator($T) {
 struct Libc{}
 inst := Libc{};
 
-pub libc := Allocator(Libc) {
+libc := Allocator(Libc) {
     self = &inst;
     fn allocate(self: *Self, size : u32) -> Option(*void) {
         p := malloc(cast(u64)size);
@@ -34,13 +34,13 @@ pub libc := Allocator(Libc) {
 };
 
 // NOTE: This is the default context allocator
-pub allocator : Allocator = libc;
+allocator : Allocator = libc;
 
-pub fn set_allocator(a: Allocator) {
+fn set_allocator(a: Allocator) {
     allocator = a;
 }
 
-pub fn get_allocator() -> Allocator {
+fn get_allocator() -> Allocator {
     return allocator;
 }
 

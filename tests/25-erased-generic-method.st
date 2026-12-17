@@ -7,7 +7,7 @@ fn grow(h: *Holder, n: u32) {
     h.data = h.allocator.reallocate(h.data, n).unwrap();
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     h := Holder { allocator, null };
     grow(&h, 2);
     h.data[0] = cast(char)65;

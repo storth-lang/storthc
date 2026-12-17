@@ -14,12 +14,12 @@ struct Enemy {
     name: string;
 }
 
-pub fn moveObject(v : *$T { pos: Vec2, ... }, pos : Vec2) {
+fn moveObject(v : *$T { pos: Vec2, ... }, pos : Vec2) {
     v.pos.x += pos.x;
     v.pos.y += pos.y;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     enemies: [..]Enemy;
     player := Player { {23, 43}, "Aboba", true };
     
@@ -44,6 +44,6 @@ pub fn main() -> i32 {
     return 0;
 }
 
-#import "Error";
+#import "Core";
 #import "Array";
 #import "Prelude";

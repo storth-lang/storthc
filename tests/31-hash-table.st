@@ -1,6 +1,6 @@
 struct P { x: i32; y: i32; }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     ti : Table(i64, i64);
     for k: 0..100 {
         ti.set(cast(i64) k, cast(i64) k * 2);

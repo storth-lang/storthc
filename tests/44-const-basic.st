@@ -7,7 +7,7 @@ FLAG :: true;
 LETTER :: 'q';
 LIMIT : i64 : 1000000;
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     printf("%d %d\n", ANSWER, NEG);
     printf("%f %d\n", PI, FLAG);
     printf("%c %ld\n", LETTER, LIMIT);

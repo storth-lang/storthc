@@ -9,14 +9,14 @@
 // Functions -> camelCase.
 // @note: Properties for the function open with in the trait File.
 
-pub enum_flag Open_Kind {
+enum_flag Open_Kind {
     Append,
     Read,
     Write,
 }
 
 // @note this should be a feature.
-pub trait File($T) {
+trait File($T) {
     self = *$T;
     // Opens a file with a path on the permssion kind of Open_Kind.
     fn open(self: *Self, path: string, op_kind: Open_Kind) -> (*void, bool);
@@ -48,9 +48,9 @@ pub trait File($T) {
 // Global struct for Libc-funtion implementation. But since all of the libc function and handlers
 // come from the extern we just forward declaraing this structure. If you have custom implmentation
 // for these sepcific functions just override the default one with
-pub struct Libc {}
+struct Libc {}
 
-// TODO: log errors if provided
+// TASK(20261217-201322): log errors if provided
 // open_file returns handle if the file is valid otherwise returns null and false.
 fn open_file(path: string, mode: Open_Kind) -> (*void, bool) {
     f : *void;
@@ -94,7 +94,7 @@ fn read_all(handle: *void) -> (String_Builder, bool) {
 
 libc_instance := Libc{};
 
-pub fs := File(Libc) {
+fs := File(Libc) {
     self = &libc_instance;
 
     fn open(self: *Self, path: string, op_kind: Open_Kind) -> (*void, bool) {
@@ -162,7 +162,7 @@ pub fs := File(Libc) {
 };
 
 // Reads the file named by args[1]; prints a usage line when it is missing.
-pub fn read_input(args: []string) -> (string, bool) {
+fn read_input(args: []string) -> (string, bool) {
     if args.len < 2 {
         eprintln("usage: {} <input>", args[0]);
         return "", false;

@@ -15,7 +15,7 @@ enum Keyword {
 }
 
 fn keyword_list() -> []string {
-    // TODO: Use temporary allocator
+    // TASK(20261217-201334): Use temporary allocator
     keywords :[..]string;
     for i: 0..cast(i32)Keyword.Count {
         name := enum_name(cast(Keyword)i);

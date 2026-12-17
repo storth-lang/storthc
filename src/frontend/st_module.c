@@ -942,3 +942,5 @@ b8 ST_modules_process(ST_arena_t *arena, ST_program_t *root_prog, ST_string_t ro
     root_prog->decls = merged;
     return ok && diag->n_errors == 0;
 }
+
+// TASK(20261217-201404): Remove pub error message from modules if we did write it.

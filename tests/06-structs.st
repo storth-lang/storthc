@@ -7,7 +7,7 @@ fn rename_person(p: *Person, name: string) {
     p.name = name;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     p := Person {
         age = 28,
         name = "Pogmega",

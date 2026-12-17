@@ -1,8 +1,8 @@
-pub struct Iterator {
+struct Iterator {
     next : fn() -> Option($T);
 }
 
-pub impl Iterator {
+impl Iterator {
     fn map(self: Self, f: fn(x: $T) -> $U) -> Iterator($U) {
         src := cast(*Iterator($T)) allocator.allocate(sizeof(Iterator($T))).unwrap();
         *src = self;
@@ -48,7 +48,7 @@ fn first_over(xs: [..]i64, limit: i64) -> i64 {
     return -1;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     xs : [..]i64;
     array_add(&xs, cast(i64) 1, cast(i64) 2, cast(i64) 3, cast(i64) 4, cast(i64) 5);
 
@@ -80,5 +80,5 @@ pub fn main() -> i32 {
 #import "Prelude";
 #import "Array";
 #import "Mem";
-#import "Error";
+#import "Core";
 

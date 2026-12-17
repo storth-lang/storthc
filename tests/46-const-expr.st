@@ -10,7 +10,7 @@ BIG :: BASE * BASE * BASE;
 FRACTION :: 1.5 * 2.0;
 SIZE_OF_I32 :: sizeof(i32);
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     printf("%d %d %d %d\n", SHIFTED, MASKED, ORED, MIXED);
     printf("%d %d %f\n", MODULO, BIG, FRACTION);
     printf("%ld\n", cast(i64)SIZE_OF_I32);

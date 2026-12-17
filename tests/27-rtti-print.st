@@ -5,7 +5,7 @@ struct Node { v: i32; next: *Node; }
 struct Inner { c: char; ok: bool; col: Color; }
 struct Outer { name: string; in: Inner; tags: [2]u8; o: Opt(i32); a: any; f: f64; neg: i16; }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     n : Node;
     n.v = 5;
     o : Outer;
@@ -31,4 +31,5 @@ pub fn main() -> i32 {
     return 0;
 }
 
-#import "Error";
+#import "Core";
+#import "Prelude";

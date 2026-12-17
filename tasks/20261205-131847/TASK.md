@@ -1,6 +1,6 @@
 # Write a new build system instead of makefile
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 100
 - TAGS:
 
