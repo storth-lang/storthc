@@ -1,3 +1,15 @@
+2026-12-17
+- Pub is removed will completely be depriciated as a keyword in next release. The alternative is to use
+  #scope_file directive and #scope_export.
+- For modules to keep things you want to be private below scope file scope_file. However if u want to have proper blocks
+  for such scope similar to how Standard ML of NewJersy handles it you have the luxary to use have localized scope.
+
+    #scope_file
+    // Things that are in this block are completely private
+    #scope_export
+    // Things after this block are public
+
+- New function for 'Iterators' module where you provide a slice of any array kind 
 2026-12-09
 - New module `Bnf`: reads a BNF grammar and runs it over input (`<name> ::= <a> "lit" | 'lit' | ;`, `//` comments,
   empty alternatives). No callbacks: every stage is a state machine the caller owns and pulls from, and each pull
