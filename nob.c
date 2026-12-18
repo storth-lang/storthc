@@ -230,7 +230,6 @@ void add_str_macro_to_build(Macro_t *m, const char *macro_name,
 
 int main(int argc, char **argv) {
     GO_REBUILD_URSELF(argc, argv);
-    if (!mkdir_if_not_exists(BUILD)) goto err;
     Cmd cmd = {0};
 
     Procs procs= {0};
@@ -284,6 +283,8 @@ clean:
     }
 
 build:
+    if (!mkdir_if_not_exists(BUILD)) goto err;
+
     String_Builder crt_sb = {0};
     const char *crt_dir = NULL;
     if (!sync_build_mode(system_lib ? "system" : dynamic ? "musl-dynamic" : "musl-static")) goto err;
