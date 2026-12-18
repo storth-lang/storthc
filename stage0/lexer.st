@@ -623,7 +623,7 @@ fn str_to_integer(buf: []char, base: i64) -> i64 {
     result: i64 = 0;
     while i < buf.len {
         d := digit_value(buf[i]);
-        if d < 0 || d > base {
+        if d < 0 || d >= base {
             break;
         }
         result = result * base + d;
