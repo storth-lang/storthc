@@ -1,3 +1,16 @@
+/*
+                           Array Module : 2026-12-17
+This module contains convinient ways to work with arrays in storth.
+Firstly there are three types of arrays to learn about in storth.
+
+    [N]  -> This is a fixed sized array of length N.
+    []   -> This is a slice or a view on a collection.
+    [..] -> And this is a dynamic array an array that grows in size
+            with distinct three fields.
+
+Arrays are first class so they hold a pointer and a len field built in.
+*/
+
 fn array_reserve(arr: *[..]$T, size: i32 = 256) -> void {
     if arr.capacity == 0 {
         arr.capacity = cast(i64) size;

@@ -115,12 +115,4 @@ fn panic(msg := "", loc:= #caller_location) -> noreturn {
     exit(1);
 }
 
-fn is_digit(c: char) -> bool {
-    return c >= '0' and c <= '9';
-}
-
-fn is_alpha(c: char) -> bool {
-    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z');
-}
-
 #import "Libc";

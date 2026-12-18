@@ -9,7 +9,7 @@
     #scope_export
     // Things after this block are public
 
-- New function for 'Iterators' module where you provide a slice of any array kind 
+- New function for 'Iterators' module where you provide a slice of any array kind
 2026-12-09
 - New module `Bnf`: reads a BNF grammar and runs it over input (`<name> ::= <a> "lit" | 'lit' | ;`, `//` comments,
   empty alternatives). No callbacks: every stage is a state machine the caller owns and pulls from, and each pull

@@ -1,26 +1,31 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     path :: "main.st";
-    buffer, ok := fs.read(path);
     tokens : [..]Token;
+
+    buffer, ok := fs.read(path);
     if !ok then return 1;
-    lexer := Lexer { buffer.to_string(), 0, path };
+
+    src := buffer.to_string();
+    reporter := Reporter { src = src, max_errors = 20 };
+    lexer := Lexer {
+        src, loc = {
+            filename = path, line = 0, column = 0,
+        },
+        diag = diagnoster_for(&reporter),
+    };
     while true {
         token := lexer.next();
         if token.is_none() then break;
         array_add(&tokens, token.unwrap());
-        println("{}", token.unwrap());
     }
 
-    p: Parser = { tokens, 0 };
-    if p.parse() { println("Parse Ok"); }
-    else { println("Parse Error"); }
-
+    dump_tokens(tokens);
     return 0;
 }
 
 #load "lexer.st";
+#load "types.st";
 #load "error.st";
-#load "parser.st";
 
 #import "Io";
 #import "Core";

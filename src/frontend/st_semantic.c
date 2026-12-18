@@ -822,6 +822,7 @@ static ST_ty_t *ST_instantiate_trait_witness(ST_sema_t *se, ST_decl_t *trait, ST
             fnte->inner->name = ST_cstr_to_str("void");
         }
         fnte->fn_is_variadic = m->sig.is_variadic;
+        fnte->fn_has_any_pack = m->sig.has_any_pack;
         fnte->fn_is_noreturn = m->sig.is_noreturn;
         if (!m->sig.generics.count) {
             for (u32 p = 0; p < m->sig.params.count; p++) {
@@ -973,6 +974,7 @@ static ST_ty_t *ST_erased_generic_method_ty(ST_sema_t *se, ST_decl_t *trait,
 
     ST_tyexpr_t *fnte = ST_tyexpr_new(se->arena, ST_TE_FN, m->line, m->col);
     fnte->fn_is_variadic = m->sig.is_variadic;
+    fnte->fn_has_any_pack = m->sig.has_any_pack;
     fnte->fn_is_noreturn = m->sig.is_noreturn;
     ST_forrange(0, m->sig.params.count) {
         ST_param_t *mp = &m->sig.params.items[i];
@@ -1297,6 +1299,7 @@ static ST_ty_t *ST_resolve_tyexpr_raw(ST_sema_t *se, ST_tyexpr_t *te) {
         case ST_TE_FN: {
             ST_ty_t *t = ST_ty_fn_new(&se->tys);
             t->is_variadic = te->fn_is_variadic;
+            t->has_any_pack = te->fn_has_any_pack;
             t->is_noreturn = te->fn_is_noreturn;
             ST_forrange(0, te->fn_params.count) {
                 ST_ty_t *pt = ST_resolve_tyexpr(se, te->fn_params.items[i]);
@@ -3084,6 +3087,7 @@ static ST_tyexpr_t *ST_lam_te_from_ty(ST_sema_t *se, ST_ty_t *t, u32 line, u32 c
             ST_da_append_arena(se->arena, &te->fn_rets,
                                ST_lam_te_from_ty(se, t->rets.items[i], line, col));
         te->fn_is_variadic = t->is_variadic;
+        te->fn_has_any_pack = t->has_any_pack;
         te->fn_is_noreturn = t->is_noreturn;
         break;
         case ST_TY_STRUCT:
@@ -5540,7 +5544,7 @@ static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
             fnty = fnty->inner;
 
         if (fnty && fnty->kind == ST_TY_FN && callee->kind == ST_EX_FIELD &&
-            fnty->params.count > e->call.args.count) {
+            (fnty->params.count > e->call.args.count || fnty->has_any_pack)) {
             ST_ty_t *base_ty = callee->field.base ? callee->field.base->ty : NULL;
             if (base_ty && base_ty->is_trait_witness) {
                 i32 self_idx = -1;
@@ -5568,14 +5572,19 @@ static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
                 }
 
                 u32 supplied = e->call.args.count;
-                u32 needed = fnty->params.count;
-                b8 have_self = self_idx >= 0 && needed >= supplied + 1;
+                b8 has_pack = fnty->has_any_pack && fnty->params.count > 0;
+                u32 needed = fnty->params.count - (has_pack ? 1 : 0);
+                b8 explicit_self = supplied > 0 &&
+                                   e->call.args.items[0].value->kind == ST_EX_FIELD &&
+                                   ST_string_eq_cstr(e->call.args.items[0].value->field.name, "self");
+                b8 have_self = self_idx >= 0 && !explicit_self &&
+                               (needed >= supplied + 1 || (has_pack && supplied + 1 >= needed));
 
                 if (have_self) {
-                    u32 still_missing = needed - (supplied + 1);
+                    u32 still_missing = needed > supplied + 1 ? needed - (supplied + 1) : 0;
                     b8 all_have_defaults = 1;
                     if (still_missing > 0) {
-                        if (!msig || msig->params.count != needed)
+                        if (!msig || msig->params.count != fnty->params.count)
                             all_have_defaults = 0;
                         else
                             for (u32 pi = supplied + 1; pi < needed; pi++)

@@ -341,5 +341,12 @@
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
+    },
+    {
+        "case": "50-witness-any-pack",
+        "expected_stdout": "zero 0\none 1\nthree 3\n4\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
     }
 ]

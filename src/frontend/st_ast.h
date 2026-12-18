@@ -61,6 +61,7 @@ struct ST_tyexpr_t {
     ST_tyexprs_t fn_params;
     ST_tyexprs_t fn_rets;
     b8 fn_is_variadic;
+    b8 fn_has_any_pack;
     b8 fn_is_noreturn;
     b8 fn_is_closure;
     b8 fn_closure_ref;
