@@ -1,24 +1,11 @@
 Single_Symbols :: "+-*/%=<>!&|^~(){}[],;:.#?@$";
-// TODO: Multi_Symbol Arrays as globals is failing unless I specify the size and also not make it a
+// TASK(20261218-131145): Multi_Symbol Arrays as globals is failing unless I specify the size and also not make it a
 // const
 Multi_Symbols: [27]string = {
     "...", "<<=", ">>=", "..=", "->", "=>", "==", "!=", "<=", ">=",
     "&&",  "||",  "<<",  ">>", "+=", "-=", "*=", "/=", "%=",
     "&=",  "|=",  "^=",  "::", ":=", "..", "++", "--",
 };
-
-
-struct Token {
-    kind: TokenKind;
-    value: struct #union {
-        i: i64;
-        f: f64;
-        c: char;
-        str: string;
-    };
-    name: string;
-    loc: Source_Code_Location;
-}
 
 // TASK(20261214-011522): We will use arena later
 struct Lexer {
@@ -72,7 +59,7 @@ impl Lexer {
                 }
                 continue;
             }
-            // TODO: This should have been the logic 'if c.is_some() then sb.append(c.unwrap()); '
+            // TASK(20261218-131146): This should have been the logic 'if c.is_some() then sb.append(c.unwrap()); '
             if c {
                 case Some(ch) { sb.append(ch); }
                 // @note: This cond should not be a thing but is
@@ -271,7 +258,7 @@ impl Lexer {
     buf: [128]char;
     is_float: bool = false;
 
-    // TODO: Add octal number support
+    // TASK(20261218-131147): Add octal number support
     c, c2 := self.peek(), self.peek(1);
     if c == Option.Some('0') and
        (c2 == Option.Some('x') or c2 == Option.Some('X')) {
@@ -475,7 +462,7 @@ fn is_primitive(s: string) -> bool {
     return false;
 }
 
-// TODO: function overloading with different types failed
+// TASK(20261218-131148): function overloading with different types failed
 fn c_to_lower(c: char) -> char {
     if c >= 'A' && c <= 'Z' {
         return cast(char)(cast(i32)c + (cast(i32)'a' - cast(i32)'A'));
@@ -532,4 +519,4 @@ fn dump_tokens(tokens: []Token) {
     }
 }
 
-// TODO: Multiline symbols is not working
+// TASK(20261218-131149): Multiline symbols is not working

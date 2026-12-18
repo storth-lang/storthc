@@ -1,26 +1,83 @@
 enum Types : i8 {
-    I8,
-    I16,
-    I32,
-    I64,
+    Void,
+    Bool,
+    Char,
+    String,
+    Any,
+    Int,
+    Float,
+    Untyped_int,
+    Untyped_float,
+    Ptr,
+    Array,
+    Dyn_array,
+    Slice,
+    Struct,
+    Enum,
+    Tag_union,
+    Fn,
+    Typeid,
     Count,
 }
 
 enum TokenKind {
-    Float;
     Types;
     Integer;
+    Float;
     Symbol;
     String;
     Identifier;
     Keyword;
-    Invalid;
+    Doccomment;
     Character;
-    Eof;
+    Count;
 }
 
+struct Token {
+    kind: TokenKind;
+    value: struct #union {
+        i: i64;
+        f: f64;
+        c: char;
+        str: string;
+    };
+    name: string;
+    loc: Source_Code_Location;
+}
+
+
 enum Keywords: i8 {
-    Fn,
+    Fn;
+    Struct;
+    Enum;
+    Extern;
+    Null;
+    If;
+    Else;
+    While;
+    For;
+    Cast;
+    Type_of;
+    Type_info;
+    Sizeof;
+    And;
+    Or;
+    Not;
+    Default;
+    Enum_flag;
+    Union;
+    Case;
+    Return;
+    Using;
+    Break;
+    Continue;
+    Defer;
+    True;
+    False;
+    Const;
+    Static;
+    Label;
+    Goto;
     Count,
 }
 
@@ -39,3 +96,4 @@ fn types_name() -> []string {
     }
     return buf;
 }
+
