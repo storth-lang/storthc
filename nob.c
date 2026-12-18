@@ -3,6 +3,8 @@
 #define NOB_IMPLEMENTATION
 #define NOB_EXPERIMENTAL_DELETE_OLD
 #include "./vendor/nob.h"
+#undef da_append
+#include "./src/utils/st_cli.h"
 
 #define SRC "./src"
 #define BUILD  "./build"
@@ -11,9 +13,11 @@
 #define TEST_TARGET "st_tester"
 #define MUSL_PATH "vendor/musl-1.2.6.tar.gz"
 
+#define LLVM_CONFIG "llvm-config"
+
 #define STORTHC_VERSION_MAJOR 0
 #define STORTHC_VERSION_MINOR 2
-#define STORTHC_VERSION_PATCH 2
+#define STORTHC_VERSION_PATCH 3
 
 #define PREFIX(usr) temp_sprintf("%s/%s", (usr), ".local")
 #define INSTALL_DIR "bin"
@@ -216,12 +220,12 @@ const char *git_hash(Cmd *cmd, String_Builder *sb) {
 void add_int_macro_to_build(Macro_t *m, const char *macro_name,
         int macro_value) {
     const char *macro = temp_sprintf("-D%s=%d", macro_name, macro_value);
-    da_append(m, macro);
+    nob_da_append(m, macro);
 }
 void add_str_macro_to_build(Macro_t *m, const char *macro_name,
         const char *macro_value) {
     const char *macro = temp_sprintf("-D%s=\"%s\"", macro_name, macro_value);
-    da_append(m, macro);
+    nob_da_append(m, macro);
 }
 
 int main(int argc, char **argv) {
@@ -232,37 +236,51 @@ int main(int argc, char **argv) {
     Procs procs= {0};
     String_Builder sb = {0};
 
-    const char *prog = shift(argv, argc);
+    const char *usr = getenv("HOME");
+
+    cli_t *cli = cli_init(NULL, "Build system for storth compiler");
+    command_t *cmd_t = cli_root(cli);
+
+    command_t *test_cmd  = cli_command(cmd_t, "test", "This will run the test suite of storth");
+    command_t *build_cmd = cli_command(cmd_t, "build", "Will build storthc with musl and link it statically");
+    command_t *clean_cmd = cli_command(cmd_t, "clean", "This will remove the entire build directory created as artifact");
+    command_t *install_cmd = cli_command(cmd_t, "install", temp_sprintf("Install to storth to %s directory", PREFIX(usr)));
+    command_t *dynamic_cmd = cli_command(cmd_t, "dynamic", "Will build storthc with dynamic library");
+    command_t *system_lib_cmd = cli_command(cmd_t, "system_lib", "Build it with system libc instead of vendored musl");
+
     bool test = false;
-    bool clean= false;
+    bool clean = false;
     bool install = false;
     bool dynamic = false;
     bool system_lib = false;
+    bool build_lib = false;
 
-    while (argc > 0) {
-        const char *arg = shift(argv, argc);
-        if (strcmp(arg, "test") == 0) {
-            test = true;
-        } else if (strcmp(arg, "--dynamic") == 0) {
-            dynamic = true;
-        } else if (strcmp(arg, "--system-lib") == 0) {
-            system_lib = true;
-        } else if (strcmp(arg, "install") == 0) {
-            install = true;
-        } else if (strcmp(arg, "clean") == 0) {
-            clean = true;
-        } else if (strcmp(arg, "help") == 0) {
-            nob_log(ERROR, "unknown argument: %s", arg);
-            nob_log(INFO, "usage: %s <Optional> [test] [install] [clean] [--dynamic] [--system-lib]", prog);
-            goto err;
-        } else {
-            goto build;
-        }
+    int status = cli_parse(cli, argc, argv);
+    if (argc == 1 || status == CLI_ERROR) {
+        cli_usage(cli);
+        goto err;
+    }
+    command_t *active = cli_active_command(cli);
+    if (active == test_cmd) {
+        TODO("test_cmd: not implemented yet");
+    } else if (active == clean_cmd) {
+        goto clean;
+    } else if (active == install_cmd) {
+        goto install;
+    } else if (active == dynamic_cmd) {
+        dynamic = true;
+        goto build;
+    } else if (active == system_lib_cmd) {
+        system_lib = true;
+        TODO("system_lib_cmd) Not implemented yet");
+    } else if (active == build_cmd) {
+        goto build;
     }
 
-    if (clean) {
+clean:
+    {
         if (!nob_delete_directory(BUILD)) goto err;
-        return 0;
+        goto suc;
     }
 
 build:
@@ -294,7 +312,6 @@ build:
     };
 
 #define add_to_build(x, y) add_file_for_build(&cmd, &procs, (x), (y), opt)
-
 
     add_str_macro_to_build(&opt.macros, "STORTHC_GIT_HASH", hash);
     if (system_lib) {
@@ -370,18 +387,20 @@ build:
         const char *f = files.items[i];
         if (!nob_sv_end_with(nob_sv_from_cstr(f), ".o")) continue;
         if (strcmp(f, test_obj) == 0) continue;
-        da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
+        nob_da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
     }
 
-    if (!dynamic && !system_lib) da_append(&opt.others, "-static");
-    if (system_lib) da_append(&opt.others, "-lm");
+    if (!dynamic && !system_lib) nob_da_append(&opt.others, "-static");
+    if (system_lib) nob_da_append(&opt.others, "-lm");
     opt.src = false;
     opt.obj = false;
     if (!add_file_for_build(&cmd, NULL, NULL, TARGET, opt)) goto err;
 
     nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TARGET, BUILD);
+    goto suc;
 
-    if (install) {
+install:
+    {
         const char *home = getenv("HOME");
         const char *prefix = getenv("STORTH_PREFIX");
         if (!prefix || !*prefix) {
@@ -404,9 +423,11 @@ build:
         cmd_append(&cmd, "cp", "-a", "modules/.", temp_sprintf("%s/modules", prefix));
         if (!cmd_run(&cmd)) goto err;
         nob_log(NOB_INFO, "installed to %s (add %s/bin to PATH)", prefix, prefix);
+        goto suc;
     }
 
-    if (test) {
+test:
+    {
         const char *test_exe_obj = temp_sprintf("%s/%s.o", BUILD, TEST_TARGET);
         Option_t opt = {
             .debug  = true,
@@ -421,9 +442,9 @@ build:
         if (!add_file_for_build(&cmd, NULL, "tests/st_tester.c", "st_tester.o", opt)) goto err;
         opt.src = false;
         opt.obj = false;
-        da_append(&opt.others, test_exe_obj);
-        if (!dynamic && !system_lib) da_append(&opt.others, "-static");
-        if (system_lib) da_append(&opt.others, "-lm");
+        nob_da_append(&opt.others, test_exe_obj);
+        if (!dynamic && !system_lib) nob_da_append(&opt.others, "-static");
+        if (system_lib) nob_da_append(&opt.others, "-lm");
         if (!add_file_for_build(&cmd, NULL, NULL, TEST_TARGET, opt)) goto err;
         else nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TEST_TARGET, BUILD);
 
@@ -435,6 +456,8 @@ build:
         cmd_append(&cmd, "tests");
         if(!cmd_run(&cmd)) goto err;
     }
+
+suc:
     return 0;
 
 err:
@@ -447,3 +470,10 @@ err:
 // TASK(20261211-110511): Add proper module path and install option support.
 // TASK(20261211-110512): Make this cli flag parser self explorable
 // TASK(20261210-115419): Packaging and musl part of my source code
+<<<<<<< Updated upstream
+=======
+// TASK(20261214-011121): Add llvm-config build facility built into nob.
+// TASK(20261216-145006): Make subcommands be combinable
+//
+#include "src/utils/st_cli.c"
+>>>>>>> Stashed changes
