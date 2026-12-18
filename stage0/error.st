@@ -54,14 +54,22 @@ impl Reporter {
         while end < self.src.len && self.src[end] != '\n' {
             end += 1;
         }
+        if end > start && self.src[end - 1] == '\r' {
+            end -= 1;
+        }
         return self.src[start..end];
     }
 
     fn caret(self: *Self, loc: Source_Code_Location) {
         text := self.line_text(cast(i64)loc.line);
+        col := loc.column - 1;
         eprint("  {}\n  ", text);
-        for i: 0..cast(i64)loc.column - 1 {
-            eprint(" ");
+        for i: 0..col {
+            if cast(i64)i < text.len && text[i] == '\t' {
+                eprint("\t");
+            } else {
+                eprint(" ");
+            }
         }
         eprint("{}^{}\n", RED, RESET);
     }
@@ -77,6 +85,7 @@ handle := Diagnoster(Reporter) {
     }
 
     fn warn(self: *Self, loc: Source_Code_Location, fmt: string, args: any...) -> void {
+        self.skip_notes = false;
         eprint("{}:{}:{}: {}warning{}: ", loc.filename, loc.line, loc.column, YELLOW, RESET);
         eprint_args(fmt, args);
         eprint("\n");

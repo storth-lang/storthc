@@ -1,5 +1,9 @@
-fn main() -> i32 {
-    path :: "main.st";
+fn main(args: []string) -> i32 {
+    if args.len <= 1 {
+        println("<{}> Please provide a file", args[0]);
+        return 1;
+    }
+    path :: args[1];
     tokens : [..]Token;
 
     buffer, ok := fs.read(path);
@@ -9,7 +13,7 @@ fn main() -> i32 {
     reporter := Reporter { src = src, max_errors = 20 };
     lexer := Lexer {
         src, loc = {
-            filename = path, line = 0, column = 0,
+            filename = path, line = 1, column = 1,
         },
         diag = diagnoster_for(&reporter),
     };

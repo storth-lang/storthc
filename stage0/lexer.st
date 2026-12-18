@@ -1,13 +1,10 @@
 Single_Symbols :: "+-*/%=<>!&|^~(){}[],;:.#?@$";
-// TASK(20261218-131145): Multi_Symbol Arrays as globals is failing unless I specify the size and also not make it a
-// const
 Multi_Symbols: [27]string = {
     "...", "<<=", ">>=", "..=", "->", "=>", "==", "!=", "<=", ">=",
     "&&",  "||",  "<<",  ">>", "+=", "-=", "*=", "/=", "%=",
     "&=",  "|=",  "^=",  "::", ":=", "..", "++", "--",
 };
 
-// TASK(20261214-011522): We will use arena later
 struct Lexer {
     src: string;
     pos: i64;
@@ -37,8 +34,7 @@ impl Lexer {
     }
 
     fn lex_string(self: *Self, t: *Token) -> bool {
-        line := self.loc.line;
-        col := self.loc.column;
+        beg := self.loc;
         start := self.pos;
 
         self.advance();
@@ -47,7 +43,8 @@ impl Lexer {
         while true {
             if self.pos >= self.src.len
                || self.peek() == Option.Some('\n') {
-                self.diag.error(self.loc, "Unterminated String Literal");
+                self.diag.error(beg, "Unterminated String Literal");
+                return false;
             }
 
             c := self.advance();
@@ -68,8 +65,7 @@ impl Lexer {
 
         }
         t.kind = .String;
-        t.loc.line = line;
-        t.loc.column  = col;
+        t.loc = beg;
         t.name = self.src[start..self.pos];
         t.value.str = t.name;
         return true;
@@ -91,7 +87,7 @@ impl Lexer {
             c := self.peek();
             c2 := self.peek(1);
             t.loc.filename = self.loc.filename;
-            if c == Option.Some('/') && c == Option.Some('/') {
+            if c == Option.Some('/') && c2 == Option.Some('/') {
                 if self.pos + 2 < self.src.len && self.src[self.pos + 2] == '/' {
                     if self.lex_doc_comment(&t) { return .Some(t); }
                     continue;
@@ -133,8 +129,7 @@ impl Lexer {
     }
 
     fn lex_symbol(self: *Self, t: *Token) -> bool {
-        line := self.loc.line;
-        col  := self.loc.column;
+        beg := self.loc;
         start := self.pos;
         if self.peek() == Option.Some('#') and is_alpha(self.peek(1)) {
             self.advance();
@@ -142,8 +137,7 @@ impl Lexer {
                 self.advance();
             }
             t.kind = .Symbol;
-            t.loc.line = line;
-            t.loc.column = col;
+            t.loc = beg;
             t.name = self.src[start..self.pos];
             return true;
         }
@@ -153,8 +147,7 @@ impl Lexer {
             if mul == self.src {
                 while 0..len { self.advance(); }
                 t.kind = .Symbol;
-                t.loc.line = line;
-                t.loc.column = col;
+                t.loc = beg;
                 t.name = self.src[start..self.pos];
                 return true;
             }
@@ -164,24 +157,22 @@ impl Lexer {
         if is_symbol(single) {
             self.advance();
             t.kind = .Symbol;
-            t.loc.line = line;
-            t.loc.column = col;
+            t.loc= beg;
             t.name = single;
             return true;
         }
 
-        self.diag.error(self.loc, "Unexpected character {}", self.peek());
+        self.diag.error(beg, "Unexpected character {}", self.peek());
         self.advance();
         return false;
     }
 
     fn lex_character(self: *Self, t: *Token) -> bool {
-        line := self.loc.line;
-        col := self.loc.column;
+        beg := self.loc;
         start := self.pos;
         self.advance();
         if self.pos >= self.src.len or self.peek() == Option.Some('\n') {
-            self.diag.error(self.loc, "Unterminated character literal");
+            self.diag.error(beg, "Unterminated character literal");
             return false;
         }
 
@@ -190,7 +181,7 @@ impl Lexer {
             case Some(ch) {
             if ch {
                 case '\'' {
-                    self.diag.error(self.loc, "Empty character literal");
+                    self.diag.error(beg, "Empty character literal");
                     return false;
                 }
                 case '\\' {
@@ -209,7 +200,7 @@ impl Lexer {
         }
 
         if self.peek() != Option.Some('\'') {
-            self.diag.error(self.loc, "Unterminated character literal, expected closing '");
+            self.diag.error(beg, "Unterminated character literal, expected closing '");
             self.lex_skip_line();
             return false;
         }
@@ -217,8 +208,7 @@ impl Lexer {
         self.advance();
 
         t.kind = .Character;
-        t.loc.line = line;
-        t.loc.column = col;
+        t.loc = beg;
         t.name = self.src[start..self.pos];
         t.value.c = c.unwrap();
 
@@ -250,7 +240,7 @@ impl Lexer {
     }
 
     fn lex_number(self: *Self, t: *Token) -> bool {
-    line, col := self.loc.line, self.loc.column;
+    beg := self.loc;
     start := self.pos;
 
     n : i64 = 0;
@@ -259,30 +249,62 @@ impl Lexer {
     is_float: bool = false;
 
     // TASK(20261218-131147): Add octal number support
-    c, c2 := self.peek(), self.peek(1);
+    c  := self.peek();
+    c2 := self.peek(1);
     if c == Option.Some('0') and
        (c2 == Option.Some('x') or c2 == Option.Some('X')) {
            self.advance();
            self.advance();
            while is_hex(self.peek()) or self.peek() == Option.Some('_') {
-               todo("Hexadecimal not yet");
+                d := self.advance();
+                if d != Option.Some('_') and n < buf.len - 1 {
+                    append_to_buf(d, &buf, &n);
+                }
            }
            if n == 0 {
-               self.diag.error(self.loc, "Hexadeicmal has no digit");
+               self.diag.error(beg, "Hexadeicmal has no digit");
                return false;
            }
+           buf[n] = cast(char)0;
+           t.value.i = str_to_integer(buf[..n], 16);
     } else if c == Option.Some('0') and
        (c2 == Option.Some('b') or c2 == Option.Some('B')) {
            self.advance();
            self.advance();
            while self.peek() == Option.Some('0')
                || self.peek() == Option.Some('1') {
-               todo("Binary number not yet");
+               d := self.advance();
+               if d != Option.Some('_') and n < buf.len - 1 {
+                   append_to_buf(d, &buf, &n);
+               }
            }
            if n == 0 {
-               self.diag.error(self.loc, "Binary literal has no digit");
+               self.diag.error(beg, "Binary literal has no digit");
                return false;
            }
+           buf[n] = cast(char)0;
+           t.value.i = str_to_integer(buf[..n], 2);
+    } else if c == Option.Some('0') and
+       (c2 == Option.Some('o') or c2 == Option.Some('O')) {
+           self.advance();
+           if c2 == Option.Some('o') or c2 == Option.Some('O') {
+               self.advance();
+           }
+           if is_digit(c2) && !is_octal(c2) {
+               self.diag.error(beg, "Untermianted octal literal");
+           }
+           while is_octal(self.peek()) || self.peek() == Option.Some('_') {
+               d := self.advance();
+               if d != Option.Some('_') and n < buf.len - 1 {
+                   append_to_buf(d, &buf, &n);
+               }
+           }
+           if n == 0 {
+               self.diag.error(beg, "Octal literal has no digit");
+               return false;
+           }
+           buf[n] = cast(char)0;
+           t.value.i = str_to_integer(buf[..n], 8);
     } else {
         while is_digit(self.peek()) or self.peek() == Option.Some('_') {
             d := self.advance();
@@ -336,11 +358,11 @@ impl Lexer {
 
         buf[n] = cast(char)0;
         if is_float then t.value.f = str_to_float(buf);
-        else then t.value.i = str_to_integer(buf);
+        else then t.value.i = str_to_integer(buf[..n], 10);
         }
 
         if is_alpha(self.peek()) {
-            self.diag.error(self.loc, "Invalid character to numerical literal");
+            self.diag.error(beg, "Invalid character to numerical literal");
             while is_ident(self.peek()) {
                 self.advance();
             }
@@ -349,8 +371,7 @@ impl Lexer {
 
         t.kind = .Integer;
         if is_float then t.kind = .Float;
-        t.loc.line = line;
-        t.loc.column = col;
+        t.loc = beg;
         t.name = self.src[start..self.pos];
         return true;
 
@@ -371,16 +392,118 @@ impl Lexer {
         }
     }
 
-    fn skip_block_comment(self: *Self) {
-        todo("Not implemented");
+    fn skip_block_comment(self: *Self) -> bool {
+        // TODO: Found a bug with multi line declration `beg, pos := self.loc, self.pos`
+        beg := self.loc;
+        pos :=self.pos;
+        self.advance();
+        self.advance();
+        depth := 1;
+        while self.pos < self.src.len && depth > 0 {
+            c := self.peek();
+            c2 := self.peek(1);
+            if c == Option.Some('/') && c2 == Option.Some('*') {
+                depth += 1;
+                self.advance();
+                self.advance();
+            } else if c == Option.Some('*') && c2 == Option.Some('/') {
+                depth -= 1;
+                self.advance();
+                self.advance();
+            } else {
+                self.advance();
+            }
+
+        }
+        if depth > 0 {
+            self.diag.error(beg, "Unterminated block comment");
+            return false;
+        }
+
+        return true;
     }
 
     fn lex_escape(self: *Self, sb: *String_Builder) -> bool {
-        todo("Not implemented");
+        beg := self.loc;
+        pos := self.pos;
+        e := self.advance();
+        if e {
+            case Some(v) {
+                if v {
+                    case 'n' {
+                        sb.append('\n');
+                        return true;
+                    }
+                    case 't' {
+                        sb.append('\t');
+                        return true;
+                    }
+                    case 'r' {
+                        sb.append('\r');
+                        return true;
+                    }
+                    case '0' {
+                        sb.append('\0');
+                        return true;
+                    }
+                    case 'e' {
+                        sb.append('\e');
+                        return true;
+                    }
+                    case '\\' {
+                        sb.append('\\');
+                        return true;
+                    }
+                    case '\'' {
+                        sb.append('\'');
+                        return true;
+                    }
+                    case '"' {
+                        sb.append('"');
+                        return true;
+                    }
+                    case 'x' {
+                        h1 := self.peek();
+                        h2 := self.peek(1);
+                        if !is_hex(h1) || !is_hex(h2) {
+                            self.diag.error(beg, "invalid hex escape, expected \\xNN");
+                            return false;
+                        }
+                        self.advance();
+                        self.advance();
+                        buf : [3]char = {h1.unwrap(), h2.unwrap(), cast(char)0};
+                        sb.append(cast(char)str_to_integer(buf[..2], 16));
+                        return true;
+                    }
+                    default {
+                        self.diag.error(beg, "invalid escape sequence");
+                        return false;
+                    }
+                }
+            }
+            default {}
+        }
+        unreachable("Unreachable");
+        return false;
     }
 
     fn lex_doc_comment(self: *Self, t: *Token) -> bool {
-        todo("Not implemented");
+        beg := self.loc;
+        start := self.pos;
+        self.advance();
+        self.advance();
+        self.advance();
+        if self.peek() == Option.Some(' ') {
+            self.advance();
+        }
+
+        body := self.pos;
+        self.skip_line();
+        t.kind = .Doccomment;
+        t.loc = beg;
+        t.name = self.src[start..self.pos];
+        t.value.str = self.src[body..self.pos];
+        return true;
     }
 }
 
@@ -452,7 +575,13 @@ fn is_ident(c: Option(char)) -> bool {
 }
 
 fn is_hex(c: Option(char)) -> bool {
-    todo("Not implemented");
+    // TODO: I should be able to compare Option.Some with >= <= and stuff
+   if c {
+       case Some(val) {
+           return is_digit(c) || val >= 'a' && val <= 'f' || val >= 'A' && val <= 'F';
+       }
+       default { return false; }
+   }
 }
 
 fn is_primitive(s: string) -> bool {
@@ -474,34 +603,45 @@ fn is_space(c: char) -> bool {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-fn str_to_integer(buf: []char) -> i64 {
-    i: i64 = 0;
-    while i < buf.len && is_space(buf[i]) {
-        i = i + 1;
+fn digit_value(c: char) -> i64 {
+    if c >= '0' && c <= '9' {
+        return cast(i64)c - cast(i64)'0';
     }
 
-    sign: i64 = 1;
-    if i < buf.len {
-        if buf[i] == '-' {
-            sign = -1;
-            i = i + 1;
-        } else if buf[i] == '+' {
-            i = i + 1;
-        }
+    if c >= 'a' && c <= 'f' {
+        return cast(i64)c - cast(i64)'a' + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return cast(i64)c - cast(i64)'A' + 10;
     }
 
+    return -1;
+}
+
+fn str_to_integer(buf: []char, base: i64) -> i64 {
+    i : i64 = 0;
     result: i64 = 0;
-    while i < buf.len && is_digit(buf[i]) {
-        digit: i64 = cast(i64)buf[i] - 0;
-        result = result * 10 + digit;
-        i = i + 1;
+    while i < buf.len {
+        d := digit_value(buf[i]);
+        if d < 0 || d > base {
+            break;
+        }
+        result = result * base + d;
+        i += 1;
     }
 
-    return result * sign;
+    return result;
 }
 
 fn str_to_float(buf: []char) -> f64 {
     todo("Not Implemented");
+}
+
+fn is_octal(c: Option(char)) -> bool {
+    if c {
+        case Some(val) {  return '0' <= val && val <= '7'; }
+        default { return false; }
+    }
 }
 
 fn dump_tokens(tokens: []Token) {
@@ -520,3 +660,6 @@ fn dump_tokens(tokens: []Token) {
 }
 
 // TASK(20261218-131149): Multiline symbols is not working
+// TASK(20261218-131145): Multi_Symbol Arrays as globals is failing unless I specify the size and also not make it a const
+// TASK(20261214-011522): We will use arena later
+// TODO: Add support for float number but I am to lazy to parse floats by hand right now.
