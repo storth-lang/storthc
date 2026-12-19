@@ -1,3 +1,21 @@
+2026-12-19
+- `nob` build variants are now sub commands of `build`: `./nob build` (musl, static), `./nob build dynamic` (musl, dynamic) and
+  `./nob build system_lib` (system libc). The system libc build is now linked statically by default; `-d` (`dynamic`) links it
+  dynamically. glibc warns at link time that `dlopen` in a static executable needs the same glibc at runtime, which matters for
+  loading shared libraries from comptime.
+- `nob` can build storthc with the bind generator: `./nob build system_lib -b` (`bind_generator`). It asks `llvm-config` for the
+  libclang include and library directories, defines `ST_BIND_GENERATOR=1` for `st_main.c` and links `-lclang` with an rpath. libclang
+  is a shared glibc library, so this implies a dynamic link and is only offered under `system_lib`, not the musl builds.
+- Without the flag storthc is built with `ST_BIND_GENERATOR=0` and the `bind` command is not registered at all, so it no longer
+  shows up in `storthc help` and there is no "not built with binding generator support" stub left. `st_main.c` also defaults the
+  macro to 0 when a build does not define it (`build.bat`).
+- The bind generator no longer prefixes declarations with `pub` (`STBIND_PUB` now defaults to 0), since `pub` is rejected by the
+  parser, so its output parses as is. Its help text now says it takes a C source or header file and passes extra flags to clang.
+- The bind generator no longer emits `pub` (the `STBIND_PUB` switch and its code are gone), so its output parses as is. Its help
+  text now says it takes a C source or header file and passes extra flags to clang.
+- `nob -h`, `nob help` and `-h` on any sub command now print the help. Before, they were not handled: a sub command ran its build and
+  a bare `nob -h` fell through into the `clean` step. An unknown command now prints the usage and exits with an error.
+
 2026-12-09
 - New module `Bnf`: reads a BNF grammar and runs it over input (`<name> ::= <a> "lit" | 'lit' | ;`, `//` comments,
   empty alternatives). No callbacks: every stage is a state machine the caller owns and pulls from, and each pull
