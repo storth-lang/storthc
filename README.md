@@ -15,13 +15,21 @@ Please refer to the license and contribution:
 
 ### Linux
 
-As long as you have a c compiler building it is self explanatory. You just run make. There is a configuration file config.mk which if you want to
-customize what you want like installation prefix you can do that from there since there is not a single centralized help yet.
+Variants are sub commands of `build`: `./nob build` (musl, static), `./nob build dynamic` (musl, dynamic) and `./nob build system_lib`
+(system libc, static, add `-d` to link dynamically). `./nob -h` and `./nob build -h` list them.
+
+To also build the `bind` command (C to storth transpiler) you need libclang and `llvm-config`, and it is only available with the system libc build,
+which then links dynamically:
 
 ```sh
 cc nob.c -o nob
 ./nob
 ```
+
+ ```sh
+./nob build system_lib -b
+ ```
+
 
 If you are on Nixos
 ```sh

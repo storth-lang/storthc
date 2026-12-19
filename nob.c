@@ -242,23 +242,35 @@ int main(int argc, char **argv) {
 
     command_t *test_cmd  = cli_command(cmd_t, "test", "This will run the test suite of storth");
     command_t *build_cmd = cli_command(cmd_t, "build", "Will build storthc with musl and link it statically");
+    command_t *system_lib_cmd = cli_command(build_cmd, "system_lib", "Build with the system libc and link it statically");
+    command_t *dynamic_cmd = cli_command(build_cmd, "dynamic", "Build with musl and link it dynamically");
     command_t *clean_cmd = cli_command(cmd_t, "clean", "This will remove the entire build directory created as artifact");
     command_t *install_cmd = cli_command(cmd_t, "install", temp_sprintf("Install to storth to %s directory", PREFIX(usr)));
-    command_t *dynamic_cmd = cli_command(cmd_t, "dynamic", "Will build storthc with dynamic library");
-    command_t *system_lib_cmd = cli_command(cmd_t, "system_lib", "Build it with system libc instead of vendored musl");
 
     bool test = false;
     bool clean = false;
     bool install = false;
     bool dynamic = false;
     bool system_lib = false;
+    bool system_dynamic = false;
     bool build_lib = false;
+    bool bind_generator = false;
+
+    cli_create_flag_bool(system_lib_cmd, "dynamic", "Link the system libc dynamically instead of statically",
+                         &system_dynamic);
+    cli_alias(system_lib_cmd, "dynamic", 'd');
+    cli_create_flag_bool(system_lib_cmd, "bind_generator",
+                         "Also build the 'bind' command (C to storth transpiler), needs libclang and llvm-config, links dynamically",
+                          &bind_generator);
+     cli_alias(system_lib_cmd, "bind_generator", 'b');
 
     int status = cli_parse(cli, argc, argv);
     if (argc == 1 || status == CLI_ERROR) {
         cli_usage(cli);
         goto err;
     }
+
+    if (status == CLI_HELP) goto suc;
     command_t *active = cli_active_command(cli);
     if (active == test_cmd) {
         goto test;
@@ -271,10 +283,13 @@ int main(int argc, char **argv) {
         goto build;
     } else if (active == system_lib_cmd) {
         system_lib = true;
+        dynamic = system_dynamic || bind_generator;
         goto build;
     } else if (active == build_cmd) {
         goto build;
     }
+    cli_usage(cli);
+    goto err;
 
 clean:
     {
@@ -287,7 +302,9 @@ build:
 
     String_Builder crt_sb = {0};
     const char *crt_dir = NULL;
-    if (!sync_build_mode(system_lib ? "system" : dynamic ? "musl-dynamic" : "musl-static")) goto err;
+    if (!sync_build_mode(system_lib
+            ? (dynamic ? "system-dynamic" : "system-static")
+            : dynamic ? "musl-dynamic" : "musl-static")) goto err;
     if (system_lib) {
         crt_dir = system_crt_dir(&cmd, &crt_sb);
         if (!crt_dir) goto err;
@@ -298,7 +315,6 @@ build:
 
     // NOTE: default configuration
     const char *hash = git_hash(&cmd, &sb);
-    static int bind_generator = 0;
     static int stack_size = 256 * 1024 * 1024;
     const char *musl_root = temp_sprintf("%s/%s/musl-build/root", nob_get_current_dir_temp(), BUILD);
 
@@ -391,13 +407,15 @@ build:
         nob_da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
     }
 
-    if (!dynamic && !system_lib) nob_da_append(&opt.others, "-static");
+
+    if (!dynamic) nob_da_append(&opt.others, "-static");
     if (system_lib) nob_da_append(&opt.others, "-lm");
     opt.src = false;
     opt.obj = false;
     if (!add_file_for_build(&cmd, NULL, NULL, TARGET, opt)) goto err;
 
-    nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TARGET, BUILD);
+    nob_log(NOB_INFO, "[%s] is built successfully at %s directory%s (%s)\n", TARGET, BUILD,
+            bind_generator ? " with the bind generator" : "", dynamic ? "dynamic" : "static");
     goto suc;
 
 install:
