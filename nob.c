@@ -261,7 +261,7 @@ int main(int argc, char **argv) {
     }
     command_t *active = cli_active_command(cli);
     if (active == test_cmd) {
-        TODO("test_cmd: not implemented yet");
+        goto test;
     } else if (active == clean_cmd) {
         goto clean;
     } else if (active == install_cmd) {
@@ -271,7 +271,7 @@ int main(int argc, char **argv) {
         goto build;
     } else if (active == system_lib_cmd) {
         system_lib = true;
-        TODO("system_lib_cmd) Not implemented yet");
+        goto build;
     } else if (active == build_cmd) {
         goto build;
     }
