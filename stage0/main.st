@@ -27,9 +27,11 @@ fn main(args: []string) -> i32 {
     return 0;
 }
 
+#load "ast.st";
 #load "lexer.st";
 #load "types.st";
 #load "error.st";
+#load "parser.st";
 
 #import "Io";
 #import "Core";

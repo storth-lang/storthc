@@ -42,19 +42,19 @@ fn out_flush(o: *Out) {
 }
 
 fn out_char(o: *Out, c: char) {
-    if o.len >= 1024 then out_flush(o);
+    if o.len >= 1024 { out_flush(o); }
     o.buf[o.len] = c;
     o.len += 1;
 }
 
 fn out_bytes(o: *Out, p: *char, n: u64) {
-    if n <= 0 then return;
+    if n <= 0 { return; }
     if n >= 1024 {
         out_flush(o);
         out_write(o, p, n);
         return;
     }
-    if o.len + cast(i64)n > 1024 then out_flush(o);
+    if o.len + cast(i64)n > 1024 { out_flush(o); }
     memcpy(&o.buf[o.len], p, n);
     o.len += cast(i64) n;
 }
@@ -519,9 +519,9 @@ fn panic(type: logKind, loc: Source_Code_Location, fmt: string, args: $T...) -> 
     out_i64(&o, cast(i64) loc.column);
     out_str(&o, ": ");
     if type {
-        case .Todo then out_str(&o, "TASK(20261217-201324): ");
-        case .Error then out_str(&o, "ERROR: ");
-        case .Assert then out_str(&o, "ASSERT: ");
+        case .Todo { out_str(&o, "TASK(20261217-201324): "); }
+        case .Error { out_str(&o, "ERROR: "); }
+        case .Assert { out_str(&o, "ASSERT: "); }
     }
     format_args(&o, ...args);
     out_char(&o, '\n');
@@ -538,6 +538,6 @@ fn log_error(msg: string, loc := #caller_location, args: $T...) -> noreturn {
 }
 
 fn assert(cond: bool, msg: string = "assertion failed", loc := #caller_location, args: $T...) -> void {
-    if cond then return;
+    if cond { return; }
     panic(logKind.Assert, loc, msg, ...args);
 }

@@ -1330,15 +1330,11 @@ static ST_stmt_t *ST_parse_if_else(ST_parser_t *p, ST_stmt_t *s, b8 is_comptime)
             s->if_.else_stmt = ST_parse_if(p, is_comptime);
             if (!s->if_.else_stmt)
                 return NULL;
-        } else if (ST_at_then(p)) {
-            p->pos++;
-            ST_stmt_t *one = ST_parse_stmt(p);
-            if (!one)
-                return NULL;
-            ST_stmt_t *blk = ST_stmt_new(p->arena, ST_ST_BLOCK, et->line, et->col);
-            ST_da_append_arena(p->arena, &blk->block, one);
-            s->if_.else_stmt = blk;
         } else {
+            if (ST_at_then(p)) {
+                ST_perr_here(p, "'then' was removed: write 'else { ... }'");
+                return NULL;
+            }
             ST_stmt_t *blk = ST_stmt_new(p->arena, ST_ST_BLOCK, et->line, et->col);
             if (!ST_expect_sym(p, "{"))
                 return NULL;
@@ -1361,15 +1357,8 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
         return NULL;
 
     if (ST_at_then(p)) {
-        p->pos++;
-        ST_stmt_t *one = ST_parse_stmt(p);
-        if (!one)
-            return NULL;
-        ST_stmt_t *s = ST_stmt_new(p->arena, ST_ST_IF, t->line, t->col);
-        s->if_.cond = cond;
-        s->if_.is_comptime = is_comptime;
-        ST_da_append_arena(p->arena, &s->if_.then_body, one);
-        return ST_parse_if_else(p, s, is_comptime);
+        ST_perr_here(p, "'then' was removed: write 'if cond { ... }'");
+        return NULL;
     }
 
     if (!ST_expect_sym(p, "{"))
@@ -1408,19 +1397,16 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
                 ST_da_append_arena(p->arena, &c.values, v);
             }
             if (ST_at_symbol(p, ":") || ST_at_then(p)) {
-                p->pos++;
-                ST_stmt_t *one = ST_parse_stmt(p);
-                if (!one)
-                    return NULL;
-                ST_da_append_arena(p->arena, &c.body, one);
-            } else {
-                if (!ST_expect_sym(p, "{"))
-                    return NULL;
-                if (!ST_parse_body(p, &c.body))
-                    return NULL;
-                if (!ST_expect_sym(p, "}"))
-                    return NULL;
+                ST_perr_here(p, is_case ? "case bodies must be braced: 'case value { ... }'"
+                                        : "default bodies must be braced: 'default { ... }'");
+                return NULL;
             }
+            if (!ST_expect_sym(p, "{"))
+                return NULL;
+            if (!ST_parse_body(p, &c.body))
+                return NULL;
+            if (!ST_expect_sym(p, "}"))
+                return NULL;
             ST_da_append_arena(p->arena, &s->switch_.cases, c);
         }
         if (!ST_expect_sym(p, "}"))

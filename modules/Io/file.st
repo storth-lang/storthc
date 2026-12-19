@@ -63,7 +63,7 @@ fn open_file(path: string, mode: Open_Kind) -> (*void, bool) {
     }
     
     f = fopen(path, mod);
-    if f == null then goto error;
+    if f == null { goto error; }
 
     return f, true;
 
@@ -137,7 +137,7 @@ fs := File(Libc) {
 
     fn write(self: *Self, path: string, content: string, append := false) -> bool {
         mode := Open_Kind.Write;
-        if append then mode = .Append;
+        if append { mode = .Append; }
         handle, ok := open(self, path, mode);
         if !ok {
             log_error("Could not open {} for writing\n\r", path);
@@ -149,13 +149,13 @@ fs := File(Libc) {
     }
 
     fn write(self: *Self, handle: *void, content: string, append := false) -> bool {
-        if handle == null then return false;
+        if handle == null { return false; }
         n := cast(u64) content.len;
         return fwrite(content.ptr, 1, n, handle) == n;
     }
 
     fn write(self: *Self, handle: *void, content: []char, append := false) -> bool {
-        if handle == null then return false;
+        if handle == null { return false; }
         n := cast(u64) content.len;
         return fwrite(content.ptr, 1, n, handle) == n;
     }

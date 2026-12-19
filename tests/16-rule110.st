@@ -10,8 +10,8 @@ fn main() -> i8 {
     for i: 0..GEN {
         for j: 0..WIDTH {
             if cells[j] {
-                case 1 then print("#");
-                default then print(" ");
+                case 1 { print("#"); }
+                default { print(" "); }
             }
         }
         print("\n");

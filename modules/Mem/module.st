@@ -13,13 +13,13 @@ libc := Allocator(Libc) {
     self = &inst;
     fn allocate(self: *Self, size : u32) -> Option(*void) {
         p := malloc(cast(u64)size);
-        if p == null then return .None;
+        if p == null { return .None; }
         memset(p, 0, cast(u64)size);
         return .Some(p);
     }
     fn reallocate(self: *Self, ptr: *void, size : u32) -> Option(*void) {
         p := realloc(ptr, cast(u64)size);
-        if p == null then return .None;
+        if p == null { return .None; }
         return .Some(p);
     }
     fn copy(self: *Self, ptr: *void, ptr2 : *void, size : u32) -> void {

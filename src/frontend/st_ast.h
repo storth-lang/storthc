@@ -558,8 +558,6 @@ void ST_dump_tyexpr(FILE *out, ST_tyexpr_t *te);
 #define ST_FN_UNFINISHED_LAMBDA(d) \
     ((d)->kind == ST_DE_FN && (d)->fn.caps.count && !(d)->fn.lambda_done)
 
-
-// ---- operator overloading names ----
 // 'fn operator +(a: V, b: V) -> V' is an ordinary function called "op_add" (a member of an
 // impl block becomes 'V__op_add' as any method does).
 static inline b8 ST_op_text_is(ST_string_t op, u32 n, const char *s) {

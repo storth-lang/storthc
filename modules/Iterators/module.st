@@ -26,7 +26,7 @@ fn filter(arr: [..]$T, keep: fn(x: $T) -> bool) -> [..]$T {
     out : [..]$T;
     i : i64 = 0;
     while i < arr.count {
-        if keep(arr.items[i]) then array_add(&out, arr.items[i]);
+        if keep(arr.items[i]) { array_add(&out, arr.items[i]); }
         i += 1;
     }
     return out;
@@ -80,7 +80,7 @@ fn split(s: string, sep: char) -> []string {
         }
         i += 1;
     }
-    if start < s.len then array_add(&out, string { ptr = s.ptr + start, len = s.len - start });
+    if start < s.len { array_add(&out, string { ptr = s.ptr + start, len = s.len - start }); }
     return out;
 }
 

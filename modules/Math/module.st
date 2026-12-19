@@ -6,17 +6,17 @@ DEG2RAD :: 0.0174532925199433;
 RAD2DEG :: 57.2957795130823209;
 
 fn abs(x: f64) -> f64 {
-    if x < 0.0 then return -x;
+    if x < 0.0 { return -x; }
     return x;
 }
 
 fn min(a: f64, b: f64) -> f64 {
-    if a < b then return a;
+    if a < b { return a; }
     return b;
 }
 
 fn max(a: f64, b: f64) -> f64 {
-    if a > b  then return a;
+    if a > b { return a; }
     return b;
 }
 
@@ -32,7 +32,7 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 fn floor(x: f64) -> f64 {
     i := cast(i64)x;
     f := cast(f64)i;
-    if x < f then return f - 1.0;
+    if x < f { return f - 1.0; }
     return f;
 }
 
@@ -44,7 +44,7 @@ fn ceil(x: f64) -> f64 {
 }
 
 fn sqrt(x: f64) -> f64 {
-    if x <= 0.0 then return 0.0;
+    if x <= 0.0 { return 0.0; }
     guess := x;
     for i: 0..16 {
         guess = 0.5 * (guess + x / guess);
@@ -53,8 +53,8 @@ fn sqrt(x: f64) -> f64 {
 }
 
 fn pow(base: f64, exp: i32) -> f64 {
-    if exp == 0 then return 1.0;
-    if exp < 0 then return 1.0 / pow(base, -exp);
+    if exp == 0 { return 1.0; }
+    if exp < 0 { return 1.0 / pow(base, -exp); }
 
     result : f64 = 1.0;
     b := base;

@@ -24,7 +24,7 @@ impl Table {
     }
 
     fn deinit(self: *Self) {
-        if self.entries.items != null then self.allocator.deallocate(self.entries.items);
+        if self.entries.items != null { self.allocator.deallocate(self.entries.items); }
         self.entries.items = null;
         self.entries.count = 0;
         self.entries.capacity = 0;
@@ -37,7 +37,7 @@ impl Table {
         has_hash  := cast(*void) self.hash_fn.call != null;
         has_cmp   := cast(*void) self.cmp_fn.call != null;
 
-        if has_alloc then return;
+        if has_alloc { return; }
 
         if !has_hash and !has_cmp {
             self.allocator = allocator;
@@ -47,18 +47,18 @@ impl Table {
     }
 
     fn hash_of(self: *Self, key: $K) -> u32 {
-        if cast(*void) self.hash_fn.call == null then return hash(key);
+        if cast(*void) self.hash_fn.call == null { return hash(key); }
         return self.hash_fn(key);
     }
 
     fn keys_equal(self: *Self, a: $K, b: $K) -> bool {
-        if cast(*void) self.cmp_fn.call == null then return cmp(a, b);
+        if cast(*void) self.cmp_fn.call == null { return cmp(a, b); }
         return self.cmp_fn(a, b);
     }
 
     fn slot_hash(self: *Self, key: $K) -> u32 {
         h := self.hash_of(key);
-        if h < 2 then h += 2;
+        if h < 2 { h += 2; }
         return h;
     }
 
@@ -66,7 +66,7 @@ impl Table {
         old_cap := cast(u64) self.entries.capacity;
         old := self.entries.items;
         new_cap : u64 = 16;
-        if old_cap != 0 then new_cap = old_cap * 2;
+        if old_cap != 0 { new_cap = old_cap * 2; }
 
         bytes := cast(u32) (new_cap * sizeof(Entry));
         fresh := cast(*Entry) self.allocator.allocate(bytes).unwrap();
@@ -91,7 +91,7 @@ impl Table {
             i += 1;
         }
 
-        if old != null then self.allocator.deallocate(old);
+        if old != null { self.allocator.deallocate(old); }
         self.entries.items = fresh;
         self.entries.capacity = cast(i64) new_cap;
         self.entries.count = self.len;
@@ -131,15 +131,15 @@ impl Table {
 
     fn get(self: *Self, key: $K) -> Option($V) {
         cap := cast(u64) self.entries.capacity;
-        if cap == 0 then return .None;
+        if cap == 0 { return .None; }
 
         h := self.slot_hash(key);
         mask := cap - 1;
         i := cast(u64) h & mask;
         while true {
             slot := &self.entries.items[i];
-            if slot.hash == 0 then return .None;
-            if slot.hash == h and self.keys_equal(slot.key, key) then return .Some(slot.value);
+            if slot.hash == 0 { return .None; }
+            if slot.hash == h and self.keys_equal(slot.key, key) { return .Some(slot.value); }
             i = (i + 1) & mask;
         }
         return .None;
@@ -147,15 +147,15 @@ impl Table {
 
     fn find(self: *Self, key: $K) -> *Entry {
         cap := cast(u64) self.entries.capacity;
-        if cap == 0 then return null;
+        if cap == 0 { return null; }
 
         h := self.slot_hash(key);
         mask := cap - 1;
         i := cast(u64) h & mask;
         while true {
             slot := &self.entries.items[i];
-            if slot.hash == 0 then return null;
-            if slot.hash == h and self.keys_equal(slot.key, key) then return slot;
+            if slot.hash == 0 { return null; }
+            if slot.hash == h and self.keys_equal(slot.key, key) { return slot; }
             i = (i + 1) & mask;
         }
         return null;
@@ -167,7 +167,7 @@ impl Table {
 
     fn remove(self: *Self, key: $K) -> bool {
         slot := self.find(key);
-        if slot == null then return false;
+        if slot == null { return false; }
         slot.hash = 1;
         self.len -= 1;
         return true;
@@ -197,7 +197,7 @@ impl Table {
         i : i64 = 0;
         while i < self.entries.capacity {
             e := &self.entries.items[i];
-            if e.hash >= 2 then array_push(&out, *e);
+            if e.hash >= 2 { array_push(&out, *e); }
             i += 1;
         }
         return out;
@@ -234,9 +234,9 @@ impl Table {
                     better := e.key < pk;
                     if e.value != pv {
                         better = e.value < pv;
-                        if most then better = e.value > pv;
+                        if most { better = e.value > pv; }
                     }
-                    if !better then break;
+                    if !better { break; }
                     pos -= 1;
                 }
                 if pos < n {
@@ -258,7 +258,7 @@ impl Table {
         i : i64 = 0;
         while i < self.entries.capacity {
             e := &self.entries.items[i];
-            if e.hash >= 2 then f(e.key, e.value);
+            if e.hash >= 2 { f(e.key, e.value); }
             i += 1;
         }
     }
@@ -274,7 +274,7 @@ fn for_expansion(self: *Table($K, $V), body: #body) {
     while i < self.entries.capacity {
         e := &self.entries.items[i];
         i += 1;
-        if e.hash >= 2 then body(e.key, e.value);
+        if e.hash >= 2 { body(e.key, e.value); }
     }
 }
 

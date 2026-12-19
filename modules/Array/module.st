@@ -24,7 +24,7 @@ fn array_reserve(arr: *[..]$T, size: i32 = 256) -> void {
 }
 
 fn array_push(arr: *[..]any, item: any) -> void {
-    if arr.count >= arr.capacity then array_reserve(arr);
+    if arr.count >= arr.capacity { array_reserve(arr); }
     a := item;
     size := cast(u32) a.info.size;
     if a.data != null && size > 0 {
@@ -37,7 +37,7 @@ fn array_push(arr: *[..]any, item: any) -> void {
 }
 
 fn array_push(arr: *[..]$T, item: $T) -> void {
-    if arr.count >= arr.capacity then array_reserve(arr);
+    if arr.count >= arr.capacity { array_reserve(arr); }
     arr.items[arr.count] = item;
     arr.count += 1;
 }
@@ -70,12 +70,12 @@ fn array_reset(arr: *[..]$T) {
 
 fn slice(array: []$T, start: i32, end: i32) -> []$T {
     result : []$T;
-    if start < 0 || start > end || cast(i64) end > array.len then return result;
+    if start < 0 || start > end || cast(i64) end > array.len { return result; }
 
     len := end - start;
     bytes := cast(u32) sizeof(array[0]) * cast(u32) len;
     result.ptr = cast(*type_of(result[0]))allocator.allocate(bytes).unwrap();
-    if result.ptr == null then return result;
+    if result.ptr == null { return result; }
 
     allocator.copy(result.ptr, array.ptr + start, bytes);
     result.len = cast(i64) len;
@@ -83,14 +83,14 @@ fn slice(array: []$T, start: i32, end: i32) -> []$T {
 }
 
 fn slice(array: *[]$T, start: i32, end: i32) -> void {
-    if start < 0 || start > end || array.ptr == null then return;
-    if cast(i64) end > array.len then return;
+    if start < 0 || start > end || array.ptr == null { return; }
+    if cast(i64) end > array.len { return; }
     array.ptr = array.ptr + start;
     array.len = cast(i64) (end - start);
 }
 
 fn shift(array: *[]$T) -> void {
-    if array.len <= 0 then return;
+    if array.len <= 0 { return; }
     slice(array, 1, cast(i32) array.len);
 }
 
@@ -107,8 +107,8 @@ fn reverse(arr: []$T) {
 }
 
 fn array_insert(arr: *[..]$T, index: i32, value: $T) {
-    if index < 0 || cast(i64) index > arr.count then return;
-    if arr.count >= arr.capacity then array_reserve(arr);
+    if index < 0 || cast(i64) index > arr.count { return; }
+    if arr.count >= arr.capacity { array_reserve(arr); }
 
     i := arr.count;
     while i > cast(i64) index {
@@ -141,7 +141,7 @@ fn sum(arr: [..]$T) -> $T {
 
 fn array_contains(array: []$T, c: $T) -> bool {
     for a: array {
-        if a == c then return true;
+        if a == c { return true; }
     }
     return false;
 }

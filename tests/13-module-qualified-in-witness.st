@@ -15,8 +15,8 @@ sink := Sink(Fd) {
     }
 
     fn close(self: *Self) -> void {
-        if self.fd > 2 then Os.close(self.fd);
-    }
+        if self.fd > 2 { Os.close(self.fd); }
+        }
 };
 
 fn main() -> i32 {

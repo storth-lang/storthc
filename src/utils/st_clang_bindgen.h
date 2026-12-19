@@ -1439,7 +1439,7 @@ static int emit_do(CXCursor s, sb_t *out, int depth) {
     sb_append(out, "if !(");
     if (ok)
         ok = emit_expr(ch.items[1], out);
-    sb_append(out, ") then break;\n");
+    sb_append(out, ") { break; }\n");
     sb_indent(out, depth);
     sb_append(out, "}\n");
     free_children(&ch);

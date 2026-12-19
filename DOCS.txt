@@ -305,7 +305,7 @@ fn for_expansion(self: *Table($K, $V), body: #body) {
     while i < self.entries.capacity {
         e := &self.entries.items[i];
         i += 1;
-        if e.hash >= 2 then body(e.key, e.value);
+        if e.hash >= 2 { body(e.key, e.value); }
     }
 }
 `

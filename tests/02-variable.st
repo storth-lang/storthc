@@ -4,7 +4,7 @@ fn main() -> i32 {
     print("Hello world {}\n", x);
     str, cond := "Aboba", false;
 
-    if !cond then println("{}", str);
+    if !cond { println("{}", str); }
 
     return 0;
 }

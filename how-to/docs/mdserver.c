@@ -137,7 +137,7 @@ static const char *storth_keywords[] = { "fn",        "pub",    "struct",  "enum
                                          "union",     "extern", "using",   "if",    "else",
                                          "while",     "for",    "return",  "break", "continue",
                                          "defer",     "case",   "default", "goto",  "label",
-                                         "then",      "static", "const",   NULL };
+                                         "static",    "const",  NULL };
 
 static const char *storth_types[] = { "i8",   "i16",  "i32",    "i64", "u8",   "u16",
                                       "u32",  "u64",  "f32",    "f64", "f128", "bool",

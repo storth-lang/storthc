@@ -13,8 +13,8 @@ fn print_color(color: Color) {
     print("Color is =>");
 
     if color {
-        case .Red then print("Red\n");
-        case .Green then print("Green\n");
+        case .Red { print("Red\n"); }
+        case .Green { print("Green\n"); }
         default { print("Default boo\n"); }
     }
 }

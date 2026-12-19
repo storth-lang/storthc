@@ -88,12 +88,12 @@ impl Temp_Allocator {
             self = self;
             fn allocate(self: *Self, size : u32) -> Option(*void) {
                 p := self.push(cast(u64)size);
-                if p == null then return .None;
+                if p == null { return .None; }
                 return .Some(p);
             }
             fn reallocate(self: *Self, ptr: *void, size : u32) -> Option(*void) {
                 p := self.push(cast(u64)size * sizeof(ptr));
-                if p == null then return .None;
+                if p == null { return .None; }
                 return .Some(cast(type_of(ptr))p);
             }
             fn copy(self: *Self, ptr: *void, ptr2 : *void, size : u32) -> void {

@@ -6,7 +6,7 @@ fn iter(arr: [..]$T) -> Iter($T) {
     st := cast(*i64) allocator.allocate(8).unwrap();
     *st = 0;
     return Iter($T) { next = fn() -> Option($T) |arr, st| {
-        if *st >= arr.count then return .None;
+        if *st >= arr.count { return .None; }
         v := arr.items[*st];
         *st += 1;
         return .Some(v);

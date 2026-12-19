@@ -20,9 +20,9 @@ impl String_Builder {
     fn reserve_bytes(self: *Self, n: u32) {
         self.allocator = allocator;
         need := self.count + n;
-        if need <= self.capacity then return;
+        if need <= self.capacity { return; }
         cap : u32 = self.capacity;
-        if cap == 0 then cap = 256;
+        if cap == 0 { cap = 256; }
         while cap < need {
             cap *= 2;
         }

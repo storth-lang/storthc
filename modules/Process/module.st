@@ -4,7 +4,7 @@ fn run_process(argv: []string) -> bool {
         c_arg: [1024]*char;
         c_argv: [1024]*char;
 
-        if argv.len == 0 or argv.len >= 1024 then exit(1);
+        if argv.len == 0 or argv.len >= 1024 { exit(1); }
         length := cast(u32)argv.len;
 
         for i: 0..length {

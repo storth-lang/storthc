@@ -34,7 +34,7 @@ impl Iterator {
         *idx = 0;
         return {
             next = fn() -> Option($T) |arr, idx| {
-                if *idx >= arr.count then return .None;
+                if *idx >= arr.count  { return .None; }
                 v := arr.items[*idx];
                 *idx += 1;
                 return .Some(v);

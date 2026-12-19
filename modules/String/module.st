@@ -122,7 +122,7 @@ fn to_cstring(arr: string) -> *char {
 
 fn contains(s: string, c: char) -> bool {
     for idk, character: s {
-        if character == c then return true;
+        if character == c { return true; }
     }
     return false;
 }
@@ -183,7 +183,7 @@ fn to_lower(str: string) -> string {
 fn ends_with(s: string, suffix: string) -> bool {
     sl := cast(i64)s.len;
     xl := cast(i64)suffix.len;
-    if xl > sl then return false;
+    if xl > sl { return false; }
     start := sl - xl;
     return s[start..sl] == suffix;
 }

@@ -1,3 +1,11 @@
+2026-12-19
+- `then` is removed from the language. Bodies of `if`, `else if`, `else`, `case` and `default` must always be written in braces:
+  `if cond { ... }`, `else { ... }`, `case value { ... }`, `default { ... }`. The single statement forms `if cond then stmt;`,
+  `case value then stmt;` and `case value: stmt;` are gone, and `then` or `:` where a body is expected is a parse error that
+  says what to write instead.
+- The `bind` generator now emits `if !(cond) { break; }` for C `do { } while (cond)` loops instead of the `then` form.
+- Editor mode (`editor/storth-mode.el`), the docs highlighter keyword list (`how-to/docs/mdserver.c`), `DOCS.txt` and the how-to
+  docs no longer mention `then`. Modules, tests and stage0 sources still use it and have to be migrated by hand.
 2026-12-17
 - Pub is removed will completely be depriciated as a keyword in next release. The alternative is to use
   #scope_file directive and #scope_export.

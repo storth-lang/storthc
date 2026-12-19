@@ -22,7 +22,7 @@ impl Iterator {
         *idx = 0;
         return {
             next = fn() -> Option($T) |arr, idx| {
-                if *idx >= arr.count then return .None;
+                if *idx >= arr.count { return .None; }
                 v := arr.items[*idx];
                 *idx += 1;
                 return .Some(v);
@@ -43,7 +43,7 @@ fn for_expansion(it: Iterator($T), body: #body) {
 
 fn first_over(xs: [..]i64, limit: i64) -> i64 {
     for x: Iterator.iter(xs) {
-        if x > limit then return x;
+        if x > limit { return x; }
     }
     return -1;
 }
@@ -54,8 +54,8 @@ fn main() -> i32 {
 
     acc : i64 = 0;
     for x: Iterator.iter(xs) {
-        if x == 2 then continue;
-        if x == 5 then break;
+        if x == 2 { continue; }
+        if x == 5 { break; }
         acc += x;
     }
     println("acc {}", acc);
@@ -68,7 +68,7 @@ fn main() -> i32 {
     total : i64 = 0;
     for a: Iterator.iter(xs) {
         for b: Iterator.iter(xs) {
-            if b > a then break;
+            if b > a { break; }
             total += 1;
         }
     }

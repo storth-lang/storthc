@@ -22,7 +22,7 @@ fn find_name_and_reverse(list: []string, want: string) -> (string, bool) {
 
 fn main() -> i32 {
     rev, ok := find_name_and_reverse(["Foo", "Bar", "Urmom"], "Foo");
-    if !ok then return 1;
+    if !ok { return 1; }
 
     println("Reversed string is {}", rev);
     return 0;

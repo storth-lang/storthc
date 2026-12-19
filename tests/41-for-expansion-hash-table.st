@@ -3,7 +3,7 @@
 
 fn find_value(t: *Table(i64, i64), want: i64) -> i64 {
     for k, v: t {
-        if v == want then return k;
+        if v == want { return k; }
     }
     return -1;
 }
@@ -16,7 +16,7 @@ fn main() -> i32 {
     total : i64 = 0;
     count : i64 = 0;
     for k, v: t {
-        if k == 7 then continue;
+        if k == 7  { continue; }
         total += v;
         count += 1;
     }
@@ -25,7 +25,7 @@ fn main() -> i32 {
     seen : i64 = 0;
     for k, v: t {
         seen += 1;
-        if seen == 3 then break;
+        if seen == 3 { break; }
     }
     printf("seen=%d\n", cast(i32) seen);
 
