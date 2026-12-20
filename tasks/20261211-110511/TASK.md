@@ -1,5 +1,5 @@
 # Add proper module path and install option support.
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 100
-- TAGS:
+- TAGS: nob
