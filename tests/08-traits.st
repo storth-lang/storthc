@@ -30,20 +30,20 @@ fn CreateWindowEx(name: string, width: i32, height: i32) -> *void {
     return cast(*void)76;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     ui := Ui(X11) {
         fn create_window(name: string, width: i32,
                          height: i32) -> (bool, Self) {
             dpy := XOpenDisplay(null);
-            if dpy == null then return false, {};
+            if dpy == null { return false, {}; }
 
             win := XCreateWindow(dpy, name, width, height);
-            if win == null then return false, {};
+            if win == null { return false, {}; }
             return true, .{ dpy, win };
         }
     };
     ok, win := ui.create_window("Foo", 800, 600);
-    if !ok then return 1;
+    if !ok { return 1; }
     print("{}\n", *(cast(*i32)&win));
 
     return 0;

@@ -7,7 +7,18 @@ struct ST_abi_t {
 static const ST_abi_t ST_abi_table[ST_ABI_COUNT] = {
     [ST_ABI_SYSV_X86_64] = {ST_ABI_SYSV_X86_64},
     [ST_ABI_WIN64] = {ST_ABI_WIN64},
+    [ST_ABI_WASM32] = {ST_ABI_WASM32},
 };
+
+static const ST_abi_t *g_abi_target;
+
+void ST_abi_set_target(ST_abi_kind_t kind) {
+    g_abi_target = ST_abi_get(kind);
+}
+
+const ST_abi_t *ST_abi_target(void) {
+    return g_abi_target ? g_abi_target : ST_abi_host();
+}
 
 const ST_abi_t *ST_abi_get(ST_abi_kind_t kind) {
     return &ST_abi_table[kind];
@@ -80,6 +91,11 @@ static ST_abi_arg_t ST_abi_classify_win64_extern(ST_ty_t *ty) {
 ST_abi_arg_t ST_abi_classify_arg(const ST_abi_t *abi, ST_ty_t *ty, b8 is_extern) {
     if (abi->kind == ST_ABI_WIN64 && is_extern)
         return ST_abi_classify_win64_extern(ty);
+    if (abi->kind == ST_ABI_WASM32 && is_extern) {
+        ST_abi_arg_t p = {0};
+        p.pass = ST_ABI_PASS_POINTER;
+        return p;
+    }
 
     ST_abi_arg_t a = {0};
     if (ty->size > 16) {

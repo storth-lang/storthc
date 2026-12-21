@@ -26,7 +26,7 @@ union Option {
 ```rs
 fn find(xs: []u8, want: u8) -> Option(u8) {
     for x: xs {
-        if want == x then return Option.Some(want);
+        if want == x { return Option.Some(want); }
     }
     return Option.None;
 }
@@ -37,7 +37,7 @@ When the destination type is known, the type name can be left out: `.Some(x)`, `
 ```rs
 fn find(xs: []u8, want: u8) -> Option(u8) {
     for x: xs {
-        if want == x then return .Some(want);
+        if want == x { return .Some(want); }
     }
     return .None;
 }

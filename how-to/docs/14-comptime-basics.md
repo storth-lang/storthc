@@ -8,8 +8,8 @@ Branch decided at compile time, only the taken branch's code exists in the final
 
 ```rs
 #if kind(v) {
-    case "i32" then io_write_int(fd, v);
-    case "string" then io_write_str(fd, v);
+    case "i32" { io_write_int(fd, v); }
+    case "string" { io_write_str(fd, v); }
     default { #comp_error(caller, "print: no formatter for this argument's type"); }
 }
 ```

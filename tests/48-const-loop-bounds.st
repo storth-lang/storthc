@@ -10,7 +10,7 @@ enum Level : u8 {
     High := START * STEP + COUNT;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     total := 0;
     for i: START..COUNT {
         total += i * STEP;

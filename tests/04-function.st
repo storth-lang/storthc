@@ -1,4 +1,4 @@
-pub fn find_name_and_reverse(list: []string, want: string) -> (string, bool) {
+fn find_name_and_reverse(list: []string, want: string) -> (string, bool) {
     fn reverse(name: string) -> string {
         rev : string;
         rev.ptr = allocator.allocate(cast(u32)name.len).unwrap();
@@ -20,9 +20,9 @@ pub fn find_name_and_reverse(list: []string, want: string) -> (string, bool) {
     return rev, found;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     rev, ok := find_name_and_reverse(["Foo", "Bar", "Urmom"], "Foo");
-    if !ok then return 1;
+    if !ok { return 1; }
 
     println("Reversed string is {}", rev);
     return 0;

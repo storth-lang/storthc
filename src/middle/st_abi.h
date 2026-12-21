@@ -9,6 +9,9 @@ typedef struct ST_abi_t ST_abi_t;
 typedef enum {
     ST_ABI_SYSV_X86_64,
     ST_ABI_WIN64,
+    // wasm32 C ABI as hosts like JS expect it: extern aggregates are passed by pointer. Only
+    // selected through ST_abi_set_target, never the host default.
+    ST_ABI_WASM32,
     ST_ABI_COUNT,
 } ST_abi_kind_t;
 
@@ -33,6 +36,12 @@ typedef struct {
 const ST_abi_t *ST_abi_get(ST_abi_kind_t kind);
 
 const ST_abi_t *ST_abi_host(void);
+
+// The ABI the program being lowered will run under. That is the host ABI unless a driver
+// selected another target (wasm) for the final lowering. Comptime code always runs on the host
+// and keeps using ST_abi_host().
+void ST_abi_set_target(ST_abi_kind_t kind);
+const ST_abi_t *ST_abi_target(void);
 
 ST_abi_arg_t ST_abi_classify_arg(const ST_abi_t *abi, ST_ty_t *ty, b8 is_extern);
 

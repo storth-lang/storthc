@@ -1,3 +1,67 @@
+2026-12-21
+- wasm: integers no longer cross the module boundary as `i64`. An exported function declared with `i32`/`u32`/`i16`/`u8`/`bool`/`char`/enum
+  parameters or result now has a 32 bit wasm signature (callable with plain JS numbers instead of BigInt), and an `extern fn` declared the same
+  way is imported with a 32 bit signature (a JS host function gets and returns plain numbers). `i64`/`u64` stay `i64`, `f32`/`f64`
+  were already correct. Inside the module integers are still `i64` locals: export wrappers and import thunks do the conversion, widening
+  signed types with sign extension and normalizing the width, so direct calls, function pointers and the table are unchanged.
+  Variadic externs (`printf`) and functions whose parameters expand (strings, slices, structs) keep the wide signature.
+- wasm: pointers and function pointers (table indices) now also cross the module boundary as `i32`, as does the hidden pointer of a function that
+  returns a large struct, so a JS host gets plain numbers for addresses. The indirect call table is exported as `__indirect_function_table`
+  (option `export_table`), which is what hosts that start a callback by function pointer need.
+- wasm: new `ST_ABI_WASM32` (`ST_abi_set_target`, `ST_abi_target`), selected for the final lowering of the wasm target only. It follows the wasm C ABI
+  for `extern fn`: struct/array/slice arguments are passed by pointer, and a struct returned by an import (up to 16 bytes) is written through a
+  hidden pointer argument, which the generated import thunk allocates on the shadow stack. Comptime code and native targets still use the host ABI.
+
+2026-12-20
+- `storthc build` has a `-t`/`--target` flag: `host` (default, nasm + system linker) and `wasm` (built-in backend, writes `<source>.wasm`).
+  `storthc -t list` (also `build -t list`) prints the targets usable on this machine and why an unavailable one is not (for `host`, a
+  missing `nasm` or linker on `PATH`). The old `build --wasm` flag is gone, use `-t wasm`.
+- `--noentry` (`build`): the program is a library and no entry point is required. Semantic analysis no longer demands, wraps
+  (`fn main()` -> `i32`) or checks `main`, lowering no longer applies the "'main' must return an integer" rule to it, and the backend
+  emits no entry (wasm: no `_start` and no WASI import, so the module loads without a WASI shim; nasm: no `main` stub). A `main` that
+  does exist is an ordinary function. For wasm every public function is still exported by name. Without `--noentry` a program still
+  needs `main`. `--noentry` cannot make a host executable, only `-c` or `-s` output.
+- `-c` and `-s` are rejected for the wasm target: it always writes one finished module.
+- Semantic analysis: new `ST_sema_run_ex` with `ST_sema_opts_t { no_entry }`; `ST_sema_run` is unchanged and calls it with defaults.
+- The wasm target no longer produces a stray `.wasm` temp file during host builds, closes its output file (and removes it when code
+  generation fails), and skips the ASan instrumentation, whose runtime is NASM code and does not exist for wasm.
+2026-12-19
+- `nob` build variants are now sub commands of `build`: `./nob build` (musl, static), `./nob build dynamic` (musl, dynamic) and
+  `./nob build system_lib` (system libc). The system libc build is now linked statically by default; `-d` (`dynamic`) links it
+  dynamically. glibc warns at link time that `dlopen` in a static executable needs the same glibc at runtime, which matters for
+  loading shared libraries from comptime.
+- `nob` can build storthc with the bind generator: `./nob build system_lib -b` (`bind_generator`). It asks `llvm-config` for the
+  libclang include and library directories, defines `ST_BIND_GENERATOR=1` for `st_main.c` and links `-lclang` with an rpath. libclang
+  is a shared glibc library, so this implies a dynamic link and is only offered under `system_lib`, not the musl builds.
+- Without the flag storthc is built with `ST_BIND_GENERATOR=0` and the `bind` command is not registered at all, so it no longer
+  shows up in `storthc help` and there is no "not built with binding generator support" stub left. `st_main.c` also defaults the
+  macro to 0 when a build does not define it (`build.bat`).
+- The bind generator no longer prefixes declarations with `pub` (`STBIND_PUB` now defaults to 0), since `pub` is rejected by the
+  parser, so its output parses as is. Its help text now says it takes a C source or header file and passes extra flags to clang.
+- The bind generator no longer emits `pub` (the `STBIND_PUB` switch and its code are gone), so its output parses as is. Its help
+  text now says it takes a C source or header file and passes extra flags to clang.
+- `nob -h`, `nob help` and `-h` on any sub command now print the help. Before, they were not handled: a sub command ran its build and
+  a bare `nob -h` fell through into the `clean` step. An unknown command now prints the usage and exits with an error.
+
+- `then` is removed from the language. Bodies of `if`, `else if`, `else`, `case` and `default` must always be written in braces:
+  `if cond { ... }`, `else { ... }`, `case value { ... }`, `default { ... }`. The single statement forms `if cond then stmt;`,
+  `case value then stmt;` and `case value: stmt;` are gone, and `then` or `:` where a body is expected is a parse error that
+  says what to write instead.
+- The `bind` generator now emits `if !(cond) { break; }` for C `do { } while (cond)` loops instead of the `then` form.
+- Editor mode (`editor/storth-mode.el`), the docs highlighter keyword list (`how-to/docs/mdserver.c`), `DOCS.txt` and the how-to
+  docs no longer mention `then`. Modules, tests and stage0 sources still use it and have to be migrated by hand.
+2026-12-17
+- Pub is removed will completely be depriciated as a keyword in next release. The alternative is to use
+  #scope_file directive and #scope_export.
+- For modules to keep things you want to be private below scope file scope_file. However if u want to have proper blocks
+  for such scope similar to how Standard ML of NewJersy handles it you have the luxary to use have localized scope.
+
+    #scope_file
+    // Things that are in this block are completely private
+    #scope_export
+    // Things after this block are public
+
+- New function for 'Iterators' module where you provide a slice of any array kind
 2026-12-09
 - New module `Bnf`: reads a BNF grammar and runs it over input (`<name> ::= <a> "lit" | 'lit' | ;`, `//` comments,
   empty alternatives). No callbacks: every stage is a state machine the caller owns and pulls from, and each pull

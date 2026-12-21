@@ -67,7 +67,7 @@
   :group 'storth)
 
 (defconst storth-keywords
-  '("fn" "return" "if" "else" "then" "while" "for"
+  '("fn" "return" "if" "else" "while" "for"
     "defer" "break" "continue" "static" "union" "impl"
     "struct" "enum" "pub" "extern" "using" "trait"
     "enum_flag" "type_info" "noreturn" "cast"
@@ -192,7 +192,7 @@ parameter, a constant or one name of a multi-bind."
   "Font-lock keywords for `storth-mode'.")
 
 (defconst storth--continuation-re
-  "\\(?:[-+*/%=<>|&^]\\|\\_<then\\)"
+  "\\(?:[-+*/%=<>|&^]\\)"
   "A line whose code ends in this continues onto the next line.")
 
 (defun storth--code-end ()

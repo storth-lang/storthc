@@ -9,14 +9,14 @@
 // Functions -> camelCase.
 // @note: Properties for the function open with in the trait File.
 
-pub enum_flag Open_Kind {
+enum_flag Open_Kind {
     Append,
     Read,
     Write,
 }
 
 // @note this should be a feature.
-pub trait File($T) {
+trait File($T) {
     self = *$T;
     // Opens a file with a path on the permssion kind of Open_Kind.
     fn open(self: *Self, path: string, op_kind: Open_Kind) -> (*void, bool);
@@ -48,9 +48,9 @@ pub trait File($T) {
 // Global struct for Libc-funtion implementation. But since all of the libc function and handlers
 // come from the extern we just forward declaraing this structure. If you have custom implmentation
 // for these sepcific functions just override the default one with
-pub struct Libc {}
+struct Libc {}
 
-// TODO: log errors if provided
+// TASK(20261217-201322): log errors if provided
 // open_file returns handle if the file is valid otherwise returns null and false.
 fn open_file(path: string, mode: Open_Kind) -> (*void, bool) {
     f : *void;
@@ -63,7 +63,7 @@ fn open_file(path: string, mode: Open_Kind) -> (*void, bool) {
     }
     
     f = fopen(path, mod);
-    if f == null then goto error;
+    if f == null { goto error; }
 
     return f, true;
 
@@ -94,7 +94,7 @@ fn read_all(handle: *void) -> (String_Builder, bool) {
 
 libc_instance := Libc{};
 
-pub fs := File(Libc) {
+fs := File(Libc) {
     self = &libc_instance;
 
     fn open(self: *Self, path: string, op_kind: Open_Kind) -> (*void, bool) {
@@ -137,7 +137,7 @@ pub fs := File(Libc) {
 
     fn write(self: *Self, path: string, content: string, append := false) -> bool {
         mode := Open_Kind.Write;
-        if append then mode = .Append;
+        if append { mode = .Append; }
         handle, ok := open(self, path, mode);
         if !ok {
             log_error("Could not open {} for writing\n\r", path);
@@ -149,20 +149,20 @@ pub fs := File(Libc) {
     }
 
     fn write(self: *Self, handle: *void, content: string, append := false) -> bool {
-        if handle == null then return false;
+        if handle == null { return false; }
         n := cast(u64) content.len;
         return fwrite(content.ptr, 1, n, handle) == n;
     }
 
     fn write(self: *Self, handle: *void, content: []char, append := false) -> bool {
-        if handle == null then return false;
+        if handle == null { return false; }
         n := cast(u64) content.len;
         return fwrite(content.ptr, 1, n, handle) == n;
     }
 };
 
 // Reads the file named by args[1]; prints a usage line when it is missing.
-pub fn read_input(args: []string) -> (string, bool) {
+fn read_input(args: []string) -> (string, bool) {
     if args.len < 2 {
         eprintln("usage: {} <input>", args[0]);
         return "", false;

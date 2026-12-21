@@ -39,6 +39,7 @@ static ST_string_t ST_join_dir(ST_arena_t *a, ST_string_t dir, ST_string_t rel) 
 
 static b8 ST_load_expand(ST_load_ctx_t *ctx, ST_string_t path, ST_string_t from_dir,
                          ST_tokens_t *out) {
+
     ST_string_t full = ST_join_dir(ctx->arena, from_dir, path);
     ST_string_t canon = ST_abs_path(ctx->arena, ST_str_cstr(ctx->arena, full));
 
@@ -83,8 +84,18 @@ static b8 ST_load_expand(ST_load_ctx_t *ctx, ST_string_t path, ST_string_t from_
                 ST_string_eq_cstr(toks.items[next].text, ";"))
                 next++;
 
+            ST_token_t mark = *t;
+
+            mark.kind = ST_TSYMBOL;
+            mark.text = ST_cstr_to_str("#scope_push");
+            ST_da_append_arena(ctx->arena, out, mark);
+
             if (!ST_load_expand(ctx, rel, dir, out))
                 return 0;
+
+            mark.text = ST_cstr_to_str("#scope_pop");
+            ST_da_append_arena(ctx->arena, out, mark);
+
             i = next - 1;
             continue;
         }

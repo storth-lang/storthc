@@ -1,5 +1,5 @@
 #import "Libc";
-#import "Error";
+#import "Core";
 #import "Prelude";
 #import "String";
 #import "Array";

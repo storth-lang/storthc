@@ -2,10 +2,9 @@
 
 ## if / else
 
-Ordinary branching:
+Ordinary branching. Bodies are always written in braces:
 
 ```rs
-if fd > 0 then close(fd); // single statement form
 if fd > 0 {
     close(fd);
 } else {

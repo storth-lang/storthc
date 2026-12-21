@@ -1,8 +1,8 @@
-// TASK(20261205-131847)
-//
 #define NOB_IMPLEMENTATION
 #define NOB_EXPERIMENTAL_DELETE_OLD
 #include "./vendor/nob.h"
+#undef da_append
+#include "./src/utils/st_cli.h"
 
 #define SRC "./src"
 #define BUILD  "./build"
@@ -11,14 +11,34 @@
 #define TEST_TARGET "st_tester"
 #define MUSL_PATH "vendor/musl-1.2.6.tar.gz"
 
+#define LLVM_CONFIG "llvm-config"
+
 #define STORTHC_VERSION_MAJOR 0
 #define STORTHC_VERSION_MINOR 2
-#define STORTHC_VERSION_PATCH 2
+#define STORTHC_VERSION_PATCH 4
 
 #define PREFIX(usr) temp_sprintf("%s/%s", (usr), ".local")
 #define INSTALL_DIR "bin"
 #define MODULES_DIR "modules"
+
+#ifndef _WIN32
 static const char *CC = "cc";
+#define OBJ_EXT ".o"
+#define EXE_EXT ""
+#else
+static const char *CC = "cl";
+#define OBJ_EXT ".obj"
+#define EXE_EXT ".exe"
+#endif
+
+const char *get_user_home(void) {
+#ifndef _WIN32
+    return getenv("HOME");
+#else
+    const char *home = getenv("HOME");
+    return (home && *home) ? home : getenv("USERPROFILE");
+#endif
+}
 
 typedef struct {
     const char **items;
@@ -30,6 +50,7 @@ typedef struct {
     bool release, debug, main_rebuild;
     Macro_t macros;
     bool obj, src;
+    bool extensions;
     File_Paths others;
 } Option_t;
 
@@ -97,7 +118,7 @@ bool unpack_and_build_musl(Cmd *cmd) {
     if (!nob_set_current_dir(build_dir)) return false;
 
     cmd_append(cmd, temp_sprintf("%s/configure", src_dir),
-                "CC=gcc",
+               "CC=gcc",
                temp_sprintf("--prefix=%s", prefix),
                temp_sprintf("--syslibdir=%s/lib", prefix),
                "--enable-shared", "--enable-static");
@@ -119,19 +140,24 @@ bool sync_build_mode(const char *mode) {
     const char *stamp = BUILD"/.mode";
     String_Builder old = {0};
     bool same = nob_file_exists(stamp) == 1 && read_entire_file(stamp, &old) &&
-                old.count == strlen(mode) && memcmp(old.items, mode, old.count) == 0;
+        old.count == strlen(mode) && memcmp(old.items, mode, old.count) == 0;
     nob_da_free(old);
     if (same) return true;
     Nob_File_Paths files = {0};
     if (!nob_read_entire_dir(BUILD, &files)) return false;
     for (size_t i = 0; i < files.count; ++i) {
-        if (!nob_sv_end_with(nob_sv_from_cstr(files.items[i]), ".o")) continue;
+        if (!nob_sv_end_with(nob_sv_from_cstr(files.items[i]), OBJ_EXT)) continue;
         if (!nob_delete_file(temp_sprintf("%s/%s", BUILD, files.items[i]))) return false;
     }
     return write_entire_file(stamp, mode, strlen(mode));
 }
 
 const char *system_crt_dir(Cmd *cmd, String_Builder *sb) {
+#ifdef _WIN32
+    (void)cmd;
+    (void)sb;
+    return "";
+#else
     const char *tmp = temp_sprintf("%s/crtdir.txt", BUILD);
     cmd_append(cmd, "cc", "-print-file-name=crt1.o");
     if (!cmd_run(cmd, .stdout_path = tmp)) return NULL;
@@ -143,14 +169,16 @@ const char *system_crt_dir(Cmd *cmd, String_Builder *sb) {
     if (!slash) return NULL;
     *slash = 0;
     return nob_delete_file(tmp) ? sb->items : NULL;
+#endif
 }
-
-void compiler_set(Cmd *cmd, bool release, bool debug, Macro_t macros) {
+#ifndef _WIN32
+void compiler_set(Cmd *cmd, bool release, bool debug, bool extensions, Macro_t macros) {
+    (void)extensions;
     cmd->count = 0;
     cmd_append(cmd, CC);
     cmd_append(cmd, "-std=c11");
     if (macros.items && macros.enabled) {
-        for(size_t  i = 0; i < macros.count; ++i) {
+        for (size_t i = 0; i < macros.count; ++i) {
             cmd_append(cmd, macros.items[i]);
         }
     }
@@ -163,15 +191,38 @@ void compiler_set(Cmd *cmd, bool release, bool debug, Macro_t macros) {
     cmd_append(cmd, "-Wno-implicit-fallthrough");
     if (debug) cmd_append(cmd, "-g");
 }
+#else
+void compiler_set(Cmd *cmd, bool release, bool debug, bool extensions, Macro_t macros) {
+    cmd->count = 0;
+    cmd_append(cmd, "cmd", "/c", CC);
+    cmd_append(cmd, "/nologo");
+    cmd_append(cmd, "/std:c11");
+    if (!extensions) {
+        cmd_append(cmd, "/Dcdecl=st_cdecl");
+    }
+    cmd_append(cmd, "/W3");
+    cmd_append(cmd, "/D_CRT_SECURE_NO_WARNINGS");
+    cmd_append(cmd, "/DWIN32_LEAN_AND_MEAN");
+    if (macros.items && macros.enabled) {
+        for (size_t i = 0; i < macros.count; ++i) {
+            cmd_append(cmd, macros.items[i]);
+        }
+    }
+    if (release) {
+        cmd_append(cmd, "/O2");
+        cmd_append(cmd, "/DNDEBUG");
+    }
+    cmd_append(cmd, "/I"SRC);
+    if (debug) cmd_append(cmd, "/Z7");
+}
+#endif
 
 bool add_file_for_build(Cmd *cmd, Procs *procs, const char *input_path,
-        const char *output_path, Option_t option) {
+                        const char *output_path, Option_t option) {
     const char *in = input_path;
-    // note: this is for when we are building the exe
-    // TASK(20261211-094728): Better not fiddle with input path and make it part of the option
-    if (option.src) in  = temp_sprintf("%s/%s", SRC, input_path);
+    if (option.src) in = temp_sprintf("%s/%s", SRC, input_path);
     char *out = temp_sprintf("%s/%s", BUILD, output_path);
-    if(input_path && !option.main_rebuild) {
+    if (input_path && !option.main_rebuild) {
         int err = nob_needs_rebuild1(out, in);
         if (err < 0) { exit(1); }
         if (!err) {
@@ -180,18 +231,52 @@ bool add_file_for_build(Cmd *cmd, Procs *procs, const char *input_path,
         }
     }
 
-    compiler_set(cmd, option.release, option.debug, option.macros);
+    compiler_set(cmd, option.release, option.debug, option.extensions, option.macros);
+
+#ifndef _WIN32
     if (option.obj) cmd_append(cmd, "-c");
-
     if (in) cmd_append(cmd, in);
-    cmd_append(cmd, "-o");
-    cmd_append(cmd, out);
-
-    for(size_t i = 0; i < option.others.count; i++) {
+    cmd_append(cmd, "-o", out);
+    for (size_t i = 0; i < option.others.count; i++) {
         cmd_append(cmd, option.others.items[i]);
     }
+#else
+    if (option.obj) {
+        cmd_append(cmd, "/c");
+        if (in) cmd_append(cmd, in);
+        cmd_append(cmd, temp_sprintf("/Fo:%s", out));
+        for (size_t i = 0; i < option.others.count; i++) {
+            cmd_append(cmd, option.others.items[i]);
+        }
+    } else {
+        if (in) cmd_append(cmd, in);
+        for (size_t i = 0; i < option.others.count; i++) {
+            cmd_append(cmd, option.others.items[i]);
+        }
+        cmd_append(cmd, temp_sprintf("/Fe:%s", out));
+        if (option.debug) cmd_append(cmd, "/link", "/DEBUG");
+    }
+#endif
 
     return nob_cmd_run(cmd, .async = procs);
+}
+
+void add_int_macro_to_build(Macro_t *m, const char *macro_name, int macro_value) {
+#ifndef _WIN32
+    const char *macro = temp_sprintf("-D%s=%d", macro_name, macro_value);
+#else
+    const char *macro = temp_sprintf("/D%s=%d", macro_name, macro_value);
+#endif
+    nob_da_append(m, macro);
+}
+
+void add_str_macro_to_build(Macro_t *m, const char *macro_name, const char *macro_value) {
+#ifndef _WIN32
+    const char *macro = temp_sprintf("-D%s=\"%s\"", macro_name, macro_value);
+#else
+    const char *macro = temp_sprintf("/D%s=\"%s\"", macro_name, macro_value);
+#endif
+    nob_da_append(m, macro);
 }
 
 const char *git_hash(Cmd *cmd, String_Builder *sb) {
@@ -199,7 +284,7 @@ const char *git_hash(Cmd *cmd, String_Builder *sb) {
     cmd_append(cmd, "rev-parse");
     cmd_append(cmd, "HEAD");
     const char *config_path = temp_sprintf("%s/%s", BUILD, CONFIG);
-    if (!cmd_run(cmd, .stdout_path = config_path)) return NULL;
+    if (!cmd_run(cmd, .stdout_path = config_path)) return "unknown";
     if (!read_entire_file(config_path, sb)) return NULL;
     while (sb->count > 0 &&
            (sb->items[sb->count - 1] == '\n' ||
@@ -213,62 +298,85 @@ const char *git_hash(Cmd *cmd, String_Builder *sb) {
     return sb->items;
 }
 
-void add_int_macro_to_build(Macro_t *m, const char *macro_name,
-        int macro_value) {
-    const char *macro = temp_sprintf("-D%s=%d", macro_name, macro_value);
-    da_append(m, macro);
-}
-void add_str_macro_to_build(Macro_t *m, const char *macro_name,
-        const char *macro_value) {
-    const char *macro = temp_sprintf("-D%s=\"%s\"", macro_name, macro_value);
-    da_append(m, macro);
-}
-
 int main(int argc, char **argv) {
     GO_REBUILD_URSELF(argc, argv);
-    if (!mkdir_if_not_exists(BUILD)) goto err;
     Cmd cmd = {0};
 
-    Procs procs= {0};
+    Procs procs = {0};
     String_Builder sb = {0};
 
-    const char *prog = shift(argv, argc);
-    bool test = false;
-    bool clean= false;
-    bool install = false;
+    const char *usr = get_user_home();
+
+    cli_t *cli = cli_init(NULL, "Build system for storth compiler");
+    command_t *cmd_t = cli_root(cli);
+
+    command_t *test_cmd  = cli_command(cmd_t, "test", "This will run the test suite of storth");
+    command_t *build_cmd = cli_command(cmd_t, "build", "Will build storthc with musl and link it statically");
+    command_t *system_lib_cmd = cli_command(build_cmd, "system_lib", "Build with the system libc and link it statically");
+    command_t *dynamic_cmd = cli_command(build_cmd, "dynamic", "Build with musl and link it dynamically");
+    command_t *clean_cmd = cli_command(cmd_t, "clean", "This will remove the entire build directory created as artifact");
+    command_t *install_cmd = cli_command(cmd_t, "install", temp_sprintf("Install to storth to %s directory", PREFIX(usr ? usr : ".")));
+
     bool dynamic = false;
     bool system_lib = false;
+    bool system_dynamic = false;
+    bool bind_generator = false;
 
-    while (argc > 0) {
-        const char *arg = shift(argv, argc);
-        if (strcmp(arg, "test") == 0) {
-            test = true;
-        } else if (strcmp(arg, "--dynamic") == 0) {
-            dynamic = true;
-        } else if (strcmp(arg, "--system-lib") == 0) {
-            system_lib = true;
-        } else if (strcmp(arg, "install") == 0) {
-            install = true;
-        } else if (strcmp(arg, "clean") == 0) {
-            clean = true;
-        } else if (strcmp(arg, "help") == 0) {
-            nob_log(ERROR, "unknown argument: %s", arg);
-            nob_log(INFO, "usage: %s <Optional> [test] [install] [clean] [--dynamic] [--system-lib]", prog);
-            goto err;
-        } else {
-            goto build;
-        }
+    cli_create_flag_bool(system_lib_cmd, "dynamic", "Link the system libc dynamically instead of statically",
+                         &system_dynamic);
+    cli_alias(system_lib_cmd, "dynamic", 'd');
+    cli_create_flag_bool(system_lib_cmd, "bind_generator",
+                         "Also build the 'bind' command (C to storth transpiler), needs libclang and llvm-config, links dynamically",
+                         &bind_generator);
+    cli_alias(system_lib_cmd, "bind_generator", 'b');
+
+    int status = cli_parse(cli, argc, argv);
+    if (argc == 1 || status == CLI_ERROR) {
+        cli_usage(cli);
+        goto err;
     }
 
-    if (clean) {
+    if (status == CLI_HELP) goto suc;
+    command_t *active = cli_active_command(cli);
+    if (active == test_cmd) {
+        goto test;
+    } else if (active == clean_cmd) {
+        goto clean;
+    } else if (active == install_cmd) {
+        goto install;
+    } else if (active == dynamic_cmd) {
+        dynamic = true;
+#ifdef _WIN32
+        system_lib = true;
+#endif
+        goto build;
+    } else if (active == system_lib_cmd) {
+        system_lib = true;
+        dynamic = system_dynamic || bind_generator;
+        goto build;
+    } else if (active == build_cmd) {
+#ifdef _WIN32
+        system_lib = true;
+#endif
+        goto build;
+    }
+    cli_usage(cli);
+    goto err;
+
+clean:
+    {
         if (!nob_delete_directory(BUILD)) goto err;
-        return 0;
+        goto suc;
     }
 
 build:
+    if (!mkdir_if_not_exists(BUILD)) goto err;
+
     String_Builder crt_sb = {0};
     const char *crt_dir = NULL;
-    if (!sync_build_mode(system_lib ? "system" : dynamic ? "musl-dynamic" : "musl-static")) goto err;
+    if (!sync_build_mode(system_lib
+                         ? (dynamic ? "system-dynamic" : "system-static")
+                         : dynamic ? "musl-dynamic" : "musl-static")) goto err;
     if (system_lib) {
         crt_dir = system_crt_dir(&cmd, &crt_sb);
         if (!crt_dir) goto err;
@@ -279,7 +387,6 @@ build:
 
     // NOTE: default configuration
     const char *hash = git_hash(&cmd, &sb);
-    static int bind_generator = 0;
     static int stack_size = 256 * 1024 * 1024;
     const char *musl_root = temp_sprintf("%s/%s/musl-build/root", nob_get_current_dir_temp(), BUILD);
 
@@ -293,8 +400,15 @@ build:
         .macros = {0},
     };
 
-#define add_to_build(x, y) add_file_for_build(&cmd, &procs, (x), (y), opt)
+#ifdef _WIN32
+    nob_da_append(&opt.others, dynamic ? (opt.debug ? "/MDd" : "/MD") : (opt.debug ? "/MTd" : "/MT"));
+#endif
 
+#ifndef _WIN32
+    #define add_to_build(x, y) add_file_for_build(&cmd, &procs, (x), (y OBJ_EXT), opt)
+#else
+    #define add_to_build(x, y) add_file_for_build(&cmd, NULL, (x), (y OBJ_EXT), opt)
+#endif
 
     add_str_macro_to_build(&opt.macros, "STORTHC_GIT_HASH", hash);
     if (system_lib) {
@@ -310,90 +424,106 @@ build:
     add_int_macro_to_build(&opt.macros, "ST_STACK_SIZE", stack_size);
     add_int_macro_to_build(&opt.macros, "ST_BIND_GENERATOR", bind_generator);
 
-    if (!add_to_build("frontend/st_ast.c","st_ast.o")) goto err;
-    if (!add_to_build("frontend/st_lexer.c","st_lexer.o")) goto err;
-    if (!add_to_build("frontend/st_load.c","st_load.o")) goto err;
-    if (!add_to_build("frontend/st_module.c","st_module.o")) goto err;
-    if (!add_to_build("frontend/st_parser.c","st_parser.o")) goto err;
-    if (!add_to_build("frontend/st_semantic.c","st_semantic.o")) goto err;
-    if (!add_to_build("frontend/st_types.c","st_types.o")) goto err;
-    if (!add_to_build("frontend/comptime/st_comptime.c","st_comptime.o")) goto err;
-    if (!add_to_build("frontend/comptime/st_comptime_compile.c","st_comptime_compile.o")) goto err;
-    if (!add_to_build("frontend/comptime/st_comptime_native.c","st_comptime_native.o")) goto err;
+    if (!add_to_build("frontend/st_ast.c", "st_ast")) goto err;
+    if (!add_to_build("frontend/st_lexer.c", "st_lexer")) goto err;
+    if (!add_to_build("frontend/st_load.c", "st_load")) goto err;
+    if (!add_to_build("frontend/st_module.c", "st_module")) goto err;
+    if (!add_to_build("frontend/st_parser.c", "st_parser")) goto err;
+    if (!add_to_build("frontend/st_semantic.c", "st_semantic")) goto err;
+    if (!add_to_build("frontend/st_types.c", "st_types")) goto err;
+    if (!add_to_build("frontend/comptime/st_comptime.c", "st_comptime")) goto err;
+    if (!add_to_build("frontend/comptime/st_comptime_compile.c", "st_comptime_compile")) goto err;
+    if (!add_to_build("frontend/comptime/st_comptime_native.c", "st_comptime_native")) goto err;
 
-    if (!add_to_build("utils/st_arena.c","st_arena.o")) goto err;
-    if (!add_to_build("utils/st_cli.c","st_cli.o")) goto err;
-    if (!add_to_build("utils/st_diagnostic.c","st_diagnostic.o")) goto err;
-    if (!add_to_build("utils/st_ht.c","st_ht.o")) goto err;
-    if (!add_to_build("utils/st_process.c","st_process.o")) goto err;
-    if (!add_to_build("utils/st_srcmap.c","st_srcmap.o")) goto err;
-    if (!add_to_build("utils/st_string.c","st_string.o")) goto err;
-    if (!add_to_build("utils/st_arena.c","st_arena.o")) goto err;
+    if (!add_to_build("utils/st_cli.c", "st_cli")) goto err;
+    if (!add_to_build("utils/st_diagnostic.c", "st_diagnostic")) goto err;
+    if (!add_to_build("utils/st_ht.c", "st_ht")) goto err;
+    if (!add_to_build("utils/st_process.c", "st_process")) goto err;
+    if (!add_to_build("utils/st_srcmap.c", "st_srcmap")) goto err;
+    if (!add_to_build("utils/st_string.c", "st_string")) goto err;
+    if (!add_to_build("utils/st_arena.c", "st_arena")) goto err;
 
 #ifndef _WIN32
-    if (!add_to_build("utils/platform/st_platform_linux.c","st_platform_linux.o")) goto err;
-    if (!add_to_build("utils/platform/st_process_linux.c","st_process_linux.o")) goto err;
+    if (!add_to_build("utils/platform/st_platform_linux.c", "st_platform_linux")) goto err;
+    if (!add_to_build("utils/platform/st_process_linux.c", "st_process_linux")) goto err;
 #else
-    if (!add_to_build("utils/platform/st_platform_win32.c","st_platform_win32.o")) goto err;
-    if (!add_to_build("utils/platform/st_process_win32.c","st_process_win32.o")) goto err;
+    opt.extensions = true;
+    if (!add_to_build("utils/platform/st_platform_win32.c", "st_platform_win32")) goto err;
+    if (!add_to_build("utils/platform/st_process_win32.c", "st_process_win32")) goto err;
+    opt.extensions = false;
 #endif
 
-    if (!add_to_build("middle/st_abi.c","st_abi.o")) goto err;
-    if (!add_to_build("middle/st_ir.c","st_ir.o")) goto err;
-    if (!add_to_build("middle/st_lower.c","st_lower.o")) goto err;
-    if (!add_to_build("middle/st_opt.c","st_opt.o")) goto err;
+    if (!add_to_build("middle/st_abi.c", "st_abi")) goto err;
+    if (!add_to_build("middle/st_ir.c", "st_ir")) goto err;
+    if (!add_to_build("middle/st_lower.c", "st_lower")) goto err;
+    if (!add_to_build("middle/st_opt.c", "st_opt")) goto err;
 
-    if (!add_to_build("backend/st_address_sanitizer.c","st_address_sanitizer.o")) goto err;
-    if (!add_to_build("backend/st_dwarf.c","st_dwarf.o")) goto err;
+    if (!add_to_build("backend/st_address_sanitizer.c", "st_address_sanitizer")) goto err;
+    if (!add_to_build("backend/st_dwarf.c", "st_dwarf")) goto err;
+    if (!add_to_build("backend/st_wasm.c", "st_wasm")) goto err;
     {
         const char *nasm_deps[] = {
             SRC"/backend/st_nasm.c",
             SRC"/backend/st_nasm_x86_64_linux.c",
             SRC"/backend/st_nasm_x64_win32.c",
         };
-        int stale = nob_needs_rebuild(BUILD"/st_nasm.o", nasm_deps, NOB_ARRAY_LEN(nasm_deps));
+        int stale = nob_needs_rebuild(BUILD"/st_nasm"OBJ_EXT, nasm_deps, NOB_ARRAY_LEN(nasm_deps));
         if (stale < 0) goto err;
         opt.main_rebuild = stale;
-        if (!add_to_build("backend/st_nasm.c","st_nasm.o")) goto err;
+        if (!add_to_build("backend/st_nasm.c", "st_nasm")) goto err;
         opt.main_rebuild = false;
     }
 
     opt.macros.enabled = true;
     opt.main_rebuild = true;
-    if (!add_to_build("st_main.c","st_main.o")) goto err;
+    opt.extensions = true;
+    if (!add_to_build("st_main.c", "st_main")) goto err;
+    opt.extensions = false;
     if (!nob_procs_wait_and_reset(&procs)) goto err;
+
+    opt.others.count = 0;
+#ifdef _WIN32
+    nob_da_append(&opt.others, dynamic ? (opt.debug ? "/MDd" : "/MD") : (opt.debug ? "/MTd" : "/MT"));
+#endif
 
     Nob_File_Paths files = {0};
     if (!nob_read_entire_dir(BUILD, &files)) goto err;
-    const char *test_obj = temp_sprintf("%s.o", TEST_TARGET);
+    const char *test_obj = temp_sprintf("%s%s", TEST_TARGET, OBJ_EXT);
     for (size_t i = 0; i < files.count; ++i) {
         const char *f = files.items[i];
-        if (!nob_sv_end_with(nob_sv_from_cstr(f), ".o")) continue;
+        if (!nob_sv_end_with(nob_sv_from_cstr(f), OBJ_EXT)) continue;
         if (strcmp(f, test_obj) == 0) continue;
-        da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
+        nob_da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
     }
 
-    if (!dynamic && !system_lib) da_append(&opt.others, "-static");
-    if (system_lib) da_append(&opt.others, "-lm");
+#ifndef _WIN32
+    if (!dynamic) nob_da_append(&opt.others, "-static");
+    if (system_lib) nob_da_append(&opt.others, "-lm");
+#endif
+
     opt.src = false;
     opt.obj = false;
-    if (!add_file_for_build(&cmd, NULL, NULL, TARGET, opt)) goto err;
+    if (!add_file_for_build(&cmd, NULL, NULL, TARGET EXE_EXT, opt)) goto err;
 
-    nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TARGET, BUILD);
+    nob_log(NOB_INFO, "[%s] is built successfully at %s directory%s (%s)\n", TARGET EXE_EXT, BUILD,
+            bind_generator ? " with the bind generator" : "", dynamic ? "dynamic" : "static");
+    goto suc;
 
-    if (install) {
-        const char *home = getenv("HOME");
+install:
+    {
+        const char *home = get_user_home();
         const char *prefix = getenv("STORTH_PREFIX");
         if (!prefix || !*prefix) {
-            if (!home) { nob_log(NOB_ERROR, "HOME is not set and STORTH_PREFIX is empty"); goto err; }
+            if (!home) { nob_log(NOB_ERROR, "HOME/USERPROFILE is not set and STORTH_PREFIX is empty"); goto err; }
             prefix = temp_sprintf("%s/.local/storth", home);
         }
         const char *dirs[] = {"bin", "lib", "modules", "include"};
-        cmd_append(&cmd, "mkdir", "-p");
-        for (size_t i = 0; i < NOB_ARRAY_LEN(dirs); ++i) cmd_append(&cmd, temp_sprintf("%s/%s", prefix, dirs[i]));
-        if (!cmd_run(&cmd)) goto err;
-        cmd_append(&cmd, "cp", BUILD"/"TARGET, temp_sprintf("%s/bin/"TARGET, prefix));
-        if (!cmd_run(&cmd)) goto err;
+        if (!nob_mkdir_if_not_exists(prefix)) goto err;
+        for (size_t i = 0; i < NOB_ARRAY_LEN(dirs); ++i) {
+            if (!nob_mkdir_if_not_exists(temp_sprintf("%s/%s", prefix, dirs[i]))) goto err;
+        }
+        if (!nob_copy_file(BUILD"/"TARGET EXE_EXT, temp_sprintf("%s/bin/%s%s", prefix, TARGET, EXE_EXT))) goto err;
+#ifndef _WIN32
         const char *root = temp_sprintf("%s/musl-build/root", BUILD);
         if (!system_lib) {
             cmd_append(&cmd, "cp", "-a", temp_sprintf("%s/lib/.", root), temp_sprintf("%s/lib", prefix));
@@ -401,13 +531,16 @@ build:
             cmd_append(&cmd, "cp", "-a", temp_sprintf("%s/include/.", root), temp_sprintf("%s/include", prefix));
             if (!cmd_run(&cmd)) goto err;
         }
-        cmd_append(&cmd, "cp", "-a", "modules/.", temp_sprintf("%s/modules", prefix));
-        if (!cmd_run(&cmd)) goto err;
+#endif
+        if (!nob_copy_directory_recursively("modules", temp_sprintf("%s/modules", prefix))) goto err;
         nob_log(NOB_INFO, "installed to %s (add %s/bin to PATH)", prefix, prefix);
+        goto suc;
     }
 
-    if (test) {
-        const char *test_exe_obj = temp_sprintf("%s/%s.o", BUILD, TEST_TARGET);
+test:
+    {
+        if (!mkdir_if_not_exists(BUILD)) goto err;
+        const char *test_exe_obj = temp_sprintf("%s/%s%s", BUILD, TEST_TARGET, OBJ_EXT);
         Option_t opt = {
             .debug  = true,
             .main_rebuild = false,
@@ -418,32 +551,44 @@ build:
             .macros = {0},
         };
 
-        if (!add_file_for_build(&cmd, NULL, "tests/st_tester.c", "st_tester.o", opt)) goto err;
+#ifdef _WIN32
+        nob_da_append(&opt.others, dynamic ? (opt.debug ? "/MDd" : "/MD") : (opt.debug ? "/MTd" : "/MT"));
+#endif
+        if (!add_file_for_build(&cmd, NULL, "tests/st_tester.c", TEST_TARGET OBJ_EXT, opt)) goto err;
         opt.src = false;
         opt.obj = false;
-        da_append(&opt.others, test_exe_obj);
-        if (!dynamic && !system_lib) da_append(&opt.others, "-static");
-        if (system_lib) da_append(&opt.others, "-lm");
-        if (!add_file_for_build(&cmd, NULL, NULL, TEST_TARGET, opt)) goto err;
-        else nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TEST_TARGET, BUILD);
-
-        const char *test_exe_path = temp_sprintf("%s/%s", BUILD, TEST_TARGET);
+        opt.others.count = 0;
+#ifdef _WIN32
+        nob_da_append(&opt.others, dynamic ? (opt.debug ? "/MDd" : "/MD") : (opt.debug ? "/MTd" : "/MT"));
+#endif
+        nob_da_append(&opt.others, test_exe_obj);
+#ifndef _WIN32
+        if (!dynamic && !system_lib) nob_da_append(&opt.others, "-static");
+        if (system_lib) nob_da_append(&opt.others, "-lm");
+#endif
+        if (!add_file_for_build(&cmd, NULL, NULL, TEST_TARGET EXE_EXT, opt)) goto err;
+        else nob_log(NOB_INFO, "[%s] is built successfully at %s directory\n", TEST_TARGET EXE_EXT, BUILD);
+        const char *test_exe_path = temp_sprintf("%s/%s%s", BUILD, TEST_TARGET, EXE_EXT);
         cmd_append(&cmd, test_exe_path);
         cmd_append(&cmd, "-timeout");
         cmd_append(&cmd, "6000");
         cmd_append(&cmd, "-dir");
         cmd_append(&cmd, "tests");
-        if(!cmd_run(&cmd)) goto err;
+        if (!cmd_run(&cmd)) goto err;
     }
+
+suc:
     return 0;
 
 err:
     return 1;
 }
-
 // TASK(20261211-044055): Add parallel build
 // TASK(20261211-044058): Add command line flags for build
 // TASK(20261211-094730): migrate test from make to nob
 // TASK(20261211-110511): Add proper module path and install option support.
 // TASK(20261211-110512): Make this cli flag parser self explorable
 // TASK(20261210-115419): Packaging and musl part of my source code
+// TASK(20261214-011121): Add llvm-config build facility built into nob.
+// TASK(20261216-145006): Make subcommands be combinable
+#include "src/utils/st_cli.c"

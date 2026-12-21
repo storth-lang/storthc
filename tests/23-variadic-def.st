@@ -14,7 +14,7 @@ fn outer(args: ...) -> void {
     show("outer", ...args);
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     show("a", 4, "x", 2.5);
     show("none");
     outer(1, 2, 3);

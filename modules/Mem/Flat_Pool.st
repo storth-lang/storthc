@@ -1,11 +1,11 @@
-pub struct Flat_Pool {
+struct Flat_Pool {
     base      : *u8;
     used      : u64;
     capacity  : u64;
     allocator : Allocator;
 }
 
-pub impl Flat_Pool {
+impl Flat_Pool {
     fn init(allocator : Allocator = allocator, size : u64 = 1024 * 256,
             loc := #caller_location) -> Self {
         p := allocator.allocate(cast(u32)size);
@@ -42,12 +42,12 @@ pub impl Flat_Pool {
             self = self;
             fn allocate(self: *Self, size : u32) -> Option(*void) {
                 p := self.push(cast(u64)size);
-                if p == null then return .None;
+                if p == null { return .None; }
                 return .Some(p);
             }
             fn reallocate(self: *Self, ptr: *void, size : u32) -> Option(*void) {
                 p := self.push(cast(u64)size * sizeof(ptr));
-                if p == null then return .None;
+                if p == null { return .None; }
                 return .Some(p);
             }
             fn copy(self: *Self, ptr: *void, ptr2 : *void, size : u32) -> void {
@@ -58,4 +58,3 @@ pub impl Flat_Pool {
         return a;
     }
 }
-

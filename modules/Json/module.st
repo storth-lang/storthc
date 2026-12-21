@@ -2,7 +2,7 @@
 #import "Mem";
 #import "Array";
 
-pub union Object {
+union Object {
     Boolean(bool);
     Number(f64);
     String(string);
@@ -11,18 +11,18 @@ pub union Object {
     Null;
 }
 
-pub struct Entry {
+struct Entry {
     key: string;
     value: Object;
 }
 
 // A nested JSON object stored in an 'any' becomes a '[]Pair'.
-pub struct Pair {
+struct Pair {
     key: string;
     value: any;
 }
 
-pub struct Json {
+struct Json {
     entries: [..]Entry;
     blocks: [..]u64;
     allocator: Allocator;
@@ -224,7 +224,7 @@ fn parse_entries(p: *Parser, entries: *[..]Entry) {
         fail(p, "expected ',' or '}'");
     }
 }
-pub fn parse(content: string, json: *Json) -> bool {
+fn parse(content: string, json: *Json) -> bool {
     tokens := tokenize(content);
     parser : Parser;
     parser.tokens = tokens;
@@ -241,7 +241,7 @@ pub fn parse(content: string, json: *Json) -> bool {
     array_reset(&tokens);
     return !parser.failed;
 }
-pub fn object_get(entries: []Entry, key: string, out: *Object) -> bool {
+fn object_get(entries: []Entry, key: string, out: *Object) -> bool {
     n : i64 = entries.len;
     for i: 0..n {
         if entries[i].key == key { *out = entries[i].value; return true; }
@@ -418,7 +418,7 @@ fn fill_struct(json: *Json, entries: []Entry, base: u64, info: *Type_Info) -> i3
     return filled;
 }
 
-pub fn serialize(json: *Json, out: *$T) -> i32 {
+fn serialize(json: *Json, out: *$T) -> i32 {
     info : *Type_Info = type_info($T);
     base : u64 = cast(u64)out;
     return fill_struct(json, json.entries, base, info);
@@ -445,7 +445,7 @@ fn free_object(value: Object) {
 
 // Releases the parsed document and everything serialize() allocated for it. Structs filled
 // by serialize() must not be used after this (their slices and 'any' values are freed).
-pub fn json_free(json: *Json) {
+fn json_free(json: *Json) {
     count : i64 = json.entries.count;
     for i: 0..count { free_object(json.entries.items[i].value); }
     array_reset(&json.entries);

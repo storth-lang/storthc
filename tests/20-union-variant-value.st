@@ -10,7 +10,7 @@ fn take(i: Inst) -> i32 {
     }
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     insts : [..]Inst;
     array_add(&insts, Inst.Ret);
     array_add(&insts, Inst.Push(4));

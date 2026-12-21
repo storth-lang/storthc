@@ -16,7 +16,7 @@ fn fill(m: *Matrix, step: i32 = ROWS) {
     }
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     LOCAL :: 5;
     SCALED :: LOCAL * COLS;
     m : Matrix;

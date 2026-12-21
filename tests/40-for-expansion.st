@@ -1,8 +1,8 @@
-pub struct Iterator {
+struct Iterator {
     next : fn() -> Option($T);
 }
 
-pub impl Iterator {
+impl Iterator {
     fn map(self: Self, f: fn(x: $T) -> $U) -> Iterator($U) {
         src := cast(*Iterator($T)) allocator.allocate(sizeof(Iterator($T))).unwrap();
         *src = self;
@@ -22,7 +22,7 @@ pub impl Iterator {
         *idx = 0;
         return {
             next = fn() -> Option($T) |arr, idx| {
-                if *idx >= arr.count then return .None;
+                if *idx >= arr.count { return .None; }
                 v := arr.items[*idx];
                 *idx += 1;
                 return .Some(v);
@@ -43,19 +43,19 @@ fn for_expansion(it: Iterator($T), body: #body) {
 
 fn first_over(xs: [..]i64, limit: i64) -> i64 {
     for x: Iterator.iter(xs) {
-        if x > limit then return x;
+        if x > limit { return x; }
     }
     return -1;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     xs : [..]i64;
     array_add(&xs, cast(i64) 1, cast(i64) 2, cast(i64) 3, cast(i64) 4, cast(i64) 5);
 
     acc : i64 = 0;
     for x: Iterator.iter(xs) {
-        if x == 2 then continue;
-        if x == 5 then break;
+        if x == 2 { continue; }
+        if x == 5 { break; }
         acc += x;
     }
     println("acc {}", acc);
@@ -68,7 +68,7 @@ pub fn main() -> i32 {
     total : i64 = 0;
     for a: Iterator.iter(xs) {
         for b: Iterator.iter(xs) {
-            if b > a then break;
+            if b > a { break; }
             total += 1;
         }
     }
@@ -80,5 +80,5 @@ pub fn main() -> i32 {
 #import "Prelude";
 #import "Array";
 #import "Mem";
-#import "Error";
+#import "Core";
 

@@ -11,7 +11,7 @@ fn grow(self: *Buf, n: u32) {
     self.data = self.allocator.reallocate(self.data, n).unwrap();
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     b := init();
     grow(&b, 3);
     b.data[0] = cast(char)79;

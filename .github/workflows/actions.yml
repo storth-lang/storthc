@@ -9,12 +9,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    - name: Install Make and GCC
+    - name: Install Binutils and GCC
       run: sudo apt-get install -y nasm binutils gcc
     - name: Build (nob)
       run: cc -o nob nob.c
     - name: Build (storthc)
-      run: ./nob
+      run: ./nob build
     - name: Run tests
       run: ./nob test
 

@@ -15,11 +15,11 @@ sink := Sink(Fd) {
     }
 
     fn close(self: *Self) -> void {
-        if self.fd > 2 then Os.close(self.fd);
-    }
+        if self.fd > 2 { Os.close(self.fd); }
+        }
 };
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     f := sink.make(1);
     n := sink.write(&f, "written through Os.write\n");
     sink.close(&f);

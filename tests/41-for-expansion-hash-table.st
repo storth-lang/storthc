@@ -1,14 +1,14 @@
 #import "Hash_Table";
 #import "Libc";
 
-pub fn find_value(t: *Table(i64, i64), want: i64) -> i64 {
+fn find_value(t: *Table(i64, i64), want: i64) -> i64 {
     for k, v: t {
-        if v == want then return k;
+        if v == want { return k; }
     }
     return -1;
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     t : Table(i64, i64);
     for i: 0..10 { t.set(cast(i64) i, cast(i64) i * 3); }
     t.remove(cast(i64) 4);
@@ -16,7 +16,7 @@ pub fn main() -> i32 {
     total : i64 = 0;
     count : i64 = 0;
     for k, v: t {
-        if k == 7 then continue;
+        if k == 7  { continue; }
         total += v;
         count += 1;
     }
@@ -25,7 +25,7 @@ pub fn main() -> i32 {
     seen : i64 = 0;
     for k, v: t {
         seen += 1;
-        if seen == 3 then break;
+        if seen == 3 { break; }
     }
     printf("seen=%d\n", cast(i32) seen);
 

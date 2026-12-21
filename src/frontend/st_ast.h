@@ -61,6 +61,7 @@ struct ST_tyexpr_t {
     ST_tyexprs_t fn_params;
     ST_tyexprs_t fn_rets;
     b8 fn_is_variadic;
+    b8 fn_has_any_pack;
     b8 fn_is_noreturn;
     b8 fn_is_closure;
     b8 fn_closure_ref;
@@ -557,8 +558,6 @@ void ST_dump_tyexpr(FILE *out, ST_tyexpr_t *te);
 #define ST_FN_UNFINISHED_LAMBDA(d) \
     ((d)->kind == ST_DE_FN && (d)->fn.caps.count && !(d)->fn.lambda_done)
 
-
-// ---- operator overloading names ----
 // 'fn operator +(a: V, b: V) -> V' is an ordinary function called "op_add" (a member of an
 // impl block becomes 'V__op_add' as any method does).
 static inline b8 ST_op_text_is(ST_string_t op, u32 n, const char *s) {

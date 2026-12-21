@@ -1,50 +1,50 @@
-pub PI      :: 3.1415926535897932;
-pub TAU     :: 6.2831853071795865;
-pub E       :: 2.7182818284590452;
-pub SQRT2   :: 1.4142135623730950;
-pub DEG2RAD :: 0.0174532925199433;
-pub RAD2DEG :: 57.2957795130823209;
+PI      :: 3.1415926535897932;
+TAU     :: 6.2831853071795865;
+E       :: 2.7182818284590452;
+SQRT2   :: 1.4142135623730950;
+DEG2RAD :: 0.0174532925199433;
+RAD2DEG :: 57.2957795130823209;
 
-pub fn abs(x: f64) -> f64 {
-    if x < 0.0 then return -x;
+fn abs(x: f64) -> f64 {
+    if x < 0.0 { return -x; }
     return x;
 }
 
-pub fn min(a: f64, b: f64) -> f64 {
-    if a < b then return a;
+fn min(a: f64, b: f64) -> f64 {
+    if a < b { return a; }
     return b;
 }
 
-pub fn max(a: f64, b: f64) -> f64 {
-    if a > b  then return a;
+fn max(a: f64, b: f64) -> f64 {
+    if a > b { return a; }
     return b;
 }
 
-pub fn clamp(val: f64, low: f64, high: f64) -> f64 {
+fn clamp(val: f64, low: f64, high: f64) -> f64 {
     return max(low, min(val, high));
 }
 
 
-pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
     return a + t * (b - a);
 }
 
-pub fn floor(x: f64) -> f64 {
+fn floor(x: f64) -> f64 {
     i := cast(i64)x;
     f := cast(f64)i;
-    if x < f then return f - 1.0;
+    if x < f { return f - 1.0; }
     return f;
 }
 
-pub fn ceil(x: f64) -> f64 {
+fn ceil(x: f64) -> f64 {
     i := cast(i64)x;
     f := cast(f64)i;
     if (x > f) { return f + 1.0; }
     return f;
 }
 
-pub fn sqrt(x: f64) -> f64 {
-    if x <= 0.0 then return 0.0;
+fn sqrt(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0; }
     guess := x;
     for i: 0..16 {
         guess = 0.5 * (guess + x / guess);
@@ -52,9 +52,9 @@ pub fn sqrt(x: f64) -> f64 {
     return guess;
 }
 
-pub fn pow(base: f64, exp: i32) -> f64 {
-    if exp == 0 then return 1.0;
-    if exp < 0 then return 1.0 / pow(base, -exp);
+fn pow(base: f64, exp: i32) -> f64 {
+    if exp == 0 { return 1.0; }
+    if exp < 0 { return 1.0 / pow(base, -exp); }
 
     result : f64 = 1.0;
     b := base;
@@ -67,7 +67,7 @@ pub fn pow(base: f64, exp: i32) -> f64 {
     return result;
 }
 
-pub fn sin(x: f64) -> f64 {
+fn sin(x: f64) -> f64 {
     sum := x;
     term := x;
     x2 := x * x;
@@ -82,7 +82,7 @@ pub fn sin(x: f64) -> f64 {
 }
 
 
-pub fn cos(x: f64) -> f64 {
+fn cos(x: f64) -> f64 {
     sum : f64 = 1.0;
     term : f64 = 1.0;
     x2 := x * x;
@@ -97,28 +97,28 @@ pub fn cos(x: f64) -> f64 {
 }
 
 
-pub fn tan(x: f64) -> f64 {
+fn tan(x: f64) -> f64 {
     return sin(x) / cos(x);
 }
 
-pub fn sec(x: f64) -> f64 {
+fn sec(x: f64) -> f64 {
     return 1.0 / cos(x);
 }
 
-pub fn csc(x: f64) -> f64 {
+fn csc(x: f64) -> f64 {
     return 1.0 / sin(x);
 }
 
-pub fn cot(x: f64) -> f64 {
+fn cot(x: f64) -> f64 {
     return cos(x) / sin(x);
 }
 
-pub struct Vector2 {
+struct Vector2 {
     x: $T;
     y: $T;
 }
 
-pub impl Vector2 {
+impl Vector2 {
     fn add(self: *Self, v: $T) {
         self.x += v;
         self.y += v;
@@ -129,12 +129,12 @@ pub impl Vector2 {
         self.y += v.y;
     }
 
-    fn sub(self: *Self, v: $T) {
+    fn (self: *Self, v: $T) {
         self.x -= v;
         self.y -= v;
     }
 
-    fn sub(self: *Self, v: Self) {
+    fn (self: *Self, v: Self) {
         self.x -= v.x;
         self.y -= v.y;
     }

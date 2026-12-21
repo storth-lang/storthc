@@ -18,7 +18,7 @@ impl Grid {
     fn operator [](self: *Grid, i: i64) -> *i64 { return &self.cells[i]; }
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     a := V2{1, 2};
     b := V2{3, 4};
     c := a + b;

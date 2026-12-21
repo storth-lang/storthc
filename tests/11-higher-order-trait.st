@@ -32,7 +32,7 @@ fn for_expansion(m: Map($T), body: #body) {
     }
 }
 
-pub fn main() -> i8 {
+fn main() -> i8 {
     keys : []u32 = {1, 2, 3};
     values : []i32 = {10, 20, 30};
     map := Map { keys, values };

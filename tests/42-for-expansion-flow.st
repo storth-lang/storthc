@@ -18,12 +18,12 @@ fn for_expansion(bx: Box, body: #body) {
     body(tmp, bx.b);
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     c : Counter;
     c.n = 4;
     for i: c {
-        if i == 1 then continue;
-        if i == 3 then break;
+        if i == 1 { continue; }
+        if i == 3 { break; }
         printf("body %d\n", cast(i32) i);
     }
     tmp := 5;

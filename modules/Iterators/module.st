@@ -1,4 +1,4 @@
-pub fn map(arr: [..]$T, f: fn(x: $T) -> $U) -> [..]$U {
+fn map(arr: [..]$T, f: fn(x: $T) -> $U) -> [..]$U {
     out : [..]$U;
     i : i64 = 0;
     while i < arr.count {
@@ -8,7 +8,7 @@ pub fn map(arr: [..]$T, f: fn(x: $T) -> $U) -> [..]$U {
     return out;
 }
 
-pub fn filter_map(arr: [..]$T, f: fn(x: $T) -> Option($U)) -> [..]$U {
+fn filter_map(arr: [..]$T, f: fn(x: $T) -> Option($U)) -> [..]$U {
     out : [..]$U;
     i : i64 = 0;
     while i < arr.count {
@@ -22,17 +22,17 @@ pub fn filter_map(arr: [..]$T, f: fn(x: $T) -> Option($U)) -> [..]$U {
     return out;
 }
 
-pub fn filter(arr: [..]$T, keep: fn(x: $T) -> bool) -> [..]$T {
+fn filter(arr: [..]$T, keep: fn(x: $T) -> bool) -> [..]$T {
     out : [..]$T;
     i : i64 = 0;
     while i < arr.count {
-        if keep(arr.items[i]) then array_add(&out, arr.items[i]);
+        if keep(arr.items[i]) { array_add(&out, arr.items[i]); }
         i += 1;
     }
     return out;
 }
 
-pub fn take(arr: [..]$T, n: i64) -> [..]$T {
+fn take(arr: [..]$T, n: i64) -> [..]$T {
     out : [..]$T;
     i : i64 = 0;
     while i < arr.count and i < n {
@@ -42,7 +42,7 @@ pub fn take(arr: [..]$T, n: i64) -> [..]$T {
     return out;
 }
 
-pub fn rev(arr: [..]$T) -> [..]$T {
+fn rev(arr: [..]$T) -> [..]$T {
     out : [..]$T;
     i := arr.count;
     while i > 0 {
@@ -52,7 +52,7 @@ pub fn rev(arr: [..]$T) -> [..]$T {
     return out;
 }
 
-pub fn sort_with(arr: [..]$T, before: fn(a: $T, b: $T) -> bool) -> [..]$T {
+fn sort_with(arr: [..]$T, before: fn(a: $T, b: $T) -> bool) -> [..]$T {
     out : [..]$T;
     i : i64 = 0;
     while i < arr.count {
@@ -69,7 +69,7 @@ pub fn sort_with(arr: [..]$T, before: fn(a: $T, b: $T) -> bool) -> [..]$T {
     return out;
 }
 
-pub fn split(s: string, sep: char) -> [..]string {
+fn split(s: string, sep: char) -> []string {
     out : [..]string;
     start : i64 = 0;
     i : i64 = 0;
@@ -80,9 +80,31 @@ pub fn split(s: string, sep: char) -> [..]string {
         }
         i += 1;
     }
-    if start < s.len then array_add(&out, string { ptr = s.ptr + start, len = s.len - start });
+    if start < s.len { array_add(&out, string { ptr = s.ptr + start, len = s.len - start }); }
     return out;
 }
 
+struct Iterator {
+    array: []$T;
+}
+
+impl Iterator {
+    fn iterate(arg: []$T) -> Self {
+        return { arg };
+    }
+
+    fn map(self: *Self, func: fn(a: any) -> any) -> Self {
+        temp: [..]$T;
+        for s: self.array {
+            array_add(&temp, cast($T)func(s));
+        }
+        return { temp };
+    }
+
+    fn collect(self: *Self) -> []$T {
+        return self.array;
+    }
+}
+
 #import "Array";
-#import "Error";
+#import "Core";

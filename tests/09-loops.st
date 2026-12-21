@@ -1,4 +1,4 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     xs : [10]i64;
     for it, &x: xs {
         *x = it * 2;

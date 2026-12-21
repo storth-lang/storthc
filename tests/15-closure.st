@@ -11,7 +11,7 @@ fn scaled(k: i32, v: i32) -> i32 {
     return mul(v);
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     a := 10;
     b := 3;
     f := fn(x: i32) -> i32 |a, b| { return x * a + b; };

@@ -265,6 +265,7 @@ static ST_stmt_t *ST_parse_stmt(ST_parser_t *p);
 static b8 ST_parse_asm_tokens(ST_parser_t *p, ST_token_t **out_toks, u32 *out_n);
 static b8 ST_parse_body(ST_parser_t *p, ST_stmts_t *out);
 static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub);
+static b8 ST_parse_scope_directive(ST_parser_t *p);
 static ST_decl_t *ST_parse_method_decl(ST_parser_t *p, b8 is_pub);
 static b8 ST_parse_generic_list(ST_parser_t *p, ST_strings_t *out);
 static b8 ST_parse_fn_sig(ST_parser_t *p, ST_fn_sig_t *sig, b8 is_extern);
@@ -1329,15 +1330,11 @@ static ST_stmt_t *ST_parse_if_else(ST_parser_t *p, ST_stmt_t *s, b8 is_comptime)
             s->if_.else_stmt = ST_parse_if(p, is_comptime);
             if (!s->if_.else_stmt)
                 return NULL;
-        } else if (ST_at_then(p)) {
-            p->pos++;
-            ST_stmt_t *one = ST_parse_stmt(p);
-            if (!one)
-                return NULL;
-            ST_stmt_t *blk = ST_stmt_new(p->arena, ST_ST_BLOCK, et->line, et->col);
-            ST_da_append_arena(p->arena, &blk->block, one);
-            s->if_.else_stmt = blk;
         } else {
+            if (ST_at_then(p)) {
+                ST_perr_here(p, "'then' was removed: write 'else { ... }'");
+                return NULL;
+            }
             ST_stmt_t *blk = ST_stmt_new(p->arena, ST_ST_BLOCK, et->line, et->col);
             if (!ST_expect_sym(p, "{"))
                 return NULL;
@@ -1360,15 +1357,8 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
         return NULL;
 
     if (ST_at_then(p)) {
-        p->pos++;
-        ST_stmt_t *one = ST_parse_stmt(p);
-        if (!one)
-            return NULL;
-        ST_stmt_t *s = ST_stmt_new(p->arena, ST_ST_IF, t->line, t->col);
-        s->if_.cond = cond;
-        s->if_.is_comptime = is_comptime;
-        ST_da_append_arena(p->arena, &s->if_.then_body, one);
-        return ST_parse_if_else(p, s, is_comptime);
+        ST_perr_here(p, "'then' was removed: write 'if cond { ... }'");
+        return NULL;
     }
 
     if (!ST_expect_sym(p, "{"))
@@ -1407,19 +1397,16 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
                 ST_da_append_arena(p->arena, &c.values, v);
             }
             if (ST_at_symbol(p, ":") || ST_at_then(p)) {
-                p->pos++;
-                ST_stmt_t *one = ST_parse_stmt(p);
-                if (!one)
-                    return NULL;
-                ST_da_append_arena(p->arena, &c.body, one);
-            } else {
-                if (!ST_expect_sym(p, "{"))
-                    return NULL;
-                if (!ST_parse_body(p, &c.body))
-                    return NULL;
-                if (!ST_expect_sym(p, "}"))
-                    return NULL;
+                ST_perr_here(p, is_case ? "case bodies must be braced: 'case value { ... }'"
+                                        : "default bodies must be braced: 'default { ... }'");
+                return NULL;
             }
+            if (!ST_expect_sym(p, "{"))
+                return NULL;
+            if (!ST_parse_body(p, &c.body))
+                return NULL;
+            if (!ST_expect_sym(p, "}"))
+                return NULL;
             ST_da_append_arena(p->arena, &s->switch_.cases, c);
         }
         if (!ST_expect_sym(p, "}"))
@@ -2652,11 +2639,13 @@ static b8 ST_parse_impl_block(ST_parser_t *p) {
     if (!ST_expect_sym(p, "{"))
         return 0;
     while (!ST_at_symbol(p, "}") && p->pos < p->n_tokens) {
-        b8 is_pub = 0;
+        if (ST_parse_scope_directive(p))
+            continue;
         if (ST_at_kw(p, ST_kpub)) {
-            is_pub = 1;
-            p->pos++;
+            ST_perr_here(p, "'pub' was removed: methods are public by default write '#scope_file' before the private ones");
+            return 0;
         }
+        b8 is_pub = !p->scope_file;
         if (!ST_at_kw(p, ST_kfn)) {
             ST_perr_here(p, "expected 'fn' inside an impl block");
             return 0;
@@ -2672,6 +2661,35 @@ static b8 ST_parse_impl_block(ST_parser_t *p) {
         ST_da_append_arena(p->arena, &p->impl_methods, m);
     }
     return ST_expect_sym(p, "}");
+}
+
+static b8 ST_parse_scope_directive(ST_parser_t *p) {
+    ST_token_t *t = ST_peek(p);
+    if (!t || t->kind != ST_TSYMBOL)
+        return 0;
+    if (ST_string_eq_cstr(t->text, "#scope_file")) {
+        p->scope_file = 1;
+    } else if (ST_string_eq_cstr(t->text, "#scope_export")) {
+        p->scope_file = 0;
+    } else if (ST_string_eq_cstr(t->text, "#scope_push")) {
+        if (p->scope_depth < 16)
+            p->scope_stack[p->scope_depth] = p->scope_file;
+        p->scope_depth++;
+        p->scope_file = 0;
+    } else if (ST_string_eq_cstr(t->text, "#scope_pop")) {
+        if (p->scope_depth > 0) {
+            p->scope_depth--;
+            if (p->scope_depth < 16)
+                p->scope_file = p->scope_stack[p->scope_depth];
+        }
+    } else {
+        return 0;
+    }
+
+    p->pos++;
+    if (ST_at_symbol(p, ";"))
+        p->pos++;
+    return 1;
 }
 
 static void ST_impl_rewrite_te(ST_parser_t *p, ST_tyexpr_t *te, ST_string_t type_name,
@@ -3210,16 +3228,13 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
     ST_token_t *t = ST_peek(p);
     if (!t)
         return NULL;
-    b8 is_pub = 0;
     if (ST_tok_is_kw(t, ST_kpub)) {
-        is_pub = 1;
+        ST_perr_tok(p, t, "'pub' was removed: declaration by public by default, write"
+            "'#scope_file' to make everything below it private to the file and '#scope_export' to go back");
         p->pos++;
-        t = ST_peek(p);
-        if (!t) {
-            ST_perr_here(p, "expected a declaration after 'pub'");
-            return NULL;
-        }
+        return NULL;
     }
+    b8 is_pub = !p->scope_file;
 
     ST_where_clauses_t wheres = {0};
     while (ST_tok_is_ident(t) && ST_string_eq_cstr(t->text, "where")) {
@@ -3529,6 +3544,8 @@ b8 ST_parse(ST_arena_t *arena, ST_tokens_t tokens, ST_string_t src, ST_string_t 
     while (p->pos < p->n_tokens) {
         if (p->n_errors >= ST_PARSE_MAX_ERRORS)
             break;
+        if (ST_parse_scope_directive(p))
+            continue;
         ST_token_t *start_tok = ST_peek(p);
         ST_decl_t *d = ST_parse_top_decl(p);
         if (!d && p->impl_consumed) {

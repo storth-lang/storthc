@@ -6,7 +6,7 @@ fn keep(f: fn(x: i32) -> i32, v: i32) -> i32 {
     return f(v);
 }
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     base := 5;
     n := 0;
 

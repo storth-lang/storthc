@@ -10,7 +10,7 @@ fn alive_based_on_file(loc := #caller_location) {
     }
 }
 
-pub fn main(args: []string) -> i32 {
+fn main(args: []string) -> i32 {
     alive_based_on_file();
     return 0;
 }

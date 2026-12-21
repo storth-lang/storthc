@@ -1,11 +1,11 @@
-pub struct String_Builder {
+struct String_Builder {
     data: *char;
     count: u32;
     capacity: u32;
     allocator : Allocator;
 }
 
-pub impl String_Builder {
+impl String_Builder {
     fn reserve(self: *Self, size : u32 = 256) {
         self.allocator = allocator;
         if self.count >= self.capacity {
@@ -20,9 +20,9 @@ pub impl String_Builder {
     fn reserve_bytes(self: *Self, n: u32) {
         self.allocator = allocator;
         need := self.count + n;
-        if need <= self.capacity then return;
+        if need <= self.capacity { return; }
         cap : u32 = self.capacity;
-        if cap == 0 then cap = 256;
+        if cap == 0 { cap = 256; }
         while cap < need {
             cap *= 2;
         }
@@ -50,6 +50,12 @@ pub impl String_Builder {
                       args: $T(*char, []char, string)...) {
         self.add_to_builder(str);
         self.add_to_builder(...args);
+    }
+
+    fn append(self: *Self, c: char) {
+        self.reserve(sizeof(c));
+        self.data[self.count] = c;
+        self.count += 1;
     }
 
     fn to_string(self: Self) -> string {

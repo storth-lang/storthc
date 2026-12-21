@@ -1,10 +1,10 @@
-pub fn main() -> i32 {
+fn main() -> i32 {
     x :: 2;
 
     print("Hello world {}\n", x);
     str, cond := "Aboba", false;
 
-    if !cond then println("{}", str);
+    if !cond { println("{}", str); }
 
     return 0;
 }

@@ -8,7 +8,7 @@ DOUBLED :: SMALL * 2;
 MASK : u32 : 0xdeadbeef;
 NEGATIVE : i32 : -2147483647;
 
-pub fn main() -> i32 {
+fn main() -> i32 {
     printf("%d %ld\n", cast(i32)SMALL, WIDE);
     printf("%f %f\n", cast(f64)RATIO, HALF);
     printf("%d %u %d\n", cast(i32)DOUBLED, MASK, NEGATIVE);

@@ -1,11 +1,13 @@
+// TASK(20261217-201323): Logging errors and correct results.
+
 struct Linux { }
-pub trait Directory($T) {
+trait Directory($T) {
     self = *$T;
     fn read(self: *Self, path : string) -> ([]string, bool);
     fn get_current(self: *Self) -> Option(string);
 }
 
-pub dir := Directory(Linux) {
+dir := Directory(Linux) {
     fn read(self: *Self, path : string) -> ([]string, bool) {
         directory: [..]string;
         dire := opendir(path);
@@ -17,7 +19,7 @@ pub dir := Directory(Linux) {
         defer closedir(dire);
         while true {
             entry := readdir(dire);
-            if entry == null then break;
+            if entry == null { break; }
             array_add(&directory, to_string(entry.d_name.ptr));
         }
 
@@ -27,8 +29,7 @@ pub dir := Directory(Linux) {
     fn get_current(self: *Self) -> Option(string) {
         buf: [256]char;
         directory := getcwd(buf.ptr, cast(u64)buf.len);
-        if directory == null then return .None;
+        if directory == null { return .None; }
         return .Some(to_string(directory));
     }
 };
-

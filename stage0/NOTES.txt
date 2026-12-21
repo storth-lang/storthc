@@ -1,0 +1,22 @@
+# Stage 0
+
+This is stage 0 of storthc compiler with all of its capabilities. Do note that this is very early and this might mess up with the default
+stuff of the compiler.
+
+Instruction
+
+To build it all you have to do is:
+`
+$ storthc run build.st
+`
+
+This will do a unity build instead of the usual incremental build of the compiler.
+
+Optional types should be used everywhere.
+
+I need to have an error Interface where I can confidently do all the things so that both lexer parser and ast have the same interface and that same.
+Interface handles coloring and what not. To do interface extension I already have a todo.
+
+- Some bugs I found that need to be fixed are chained with c.is_some() or some_fn(s.unwrap()) will cause asan failure.
+- Condition should be just if cond body No need for then keyword.
+- A more convinient way to handle values.
