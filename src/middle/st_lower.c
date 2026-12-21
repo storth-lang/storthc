@@ -1149,8 +1149,10 @@ static ST_ir_inst_t *ST_lower_struct_addr(ST_lower_ctx_t *c, ST_expr_t *e, ST_ty
             ST_lower_array_lit_into(c, slot, 0, st, e);
         else if (e->struct_lit.is_bracket_lit)
             ST_lower_bracket_lit_into(c, slot, st, e);
-        else
+        else {
+            ST_lower_struct_zero(c, slot, 0, st, e->line, e->col);
             ST_lower_struct_lit_into(c, slot, 0, st, e);
+        }
         return slot;
     }
     if (e->kind == ST_EX_CODE_LOC) {
@@ -4665,8 +4667,6 @@ b8 ST_lower_program(ST_arena_t *arena, ST_program_t *prog, ST_sema_t *sema, ST_s
     c.diag.src = src;
     c.diag.file = file;
     c.diag.max_errors = ST_SEMA_MAX_ERRORS;
-    ST_expr_t *slit = NULL;
-
     ST_forrange(0, prog->decls.count) {
         ST_decl_t *d = prog->decls.items[i];
         if (d->kind == ST_DE_FN && (d->fn.sig.generics.count || d->fn.sig.is_comptime ||
@@ -4683,6 +4683,7 @@ b8 ST_lower_program(ST_arena_t *arena, ST_program_t *prog, ST_sema_t *sema, ST_s
                 continue;
             ST_ir_module_add_extern_global(out, d->name, ty);
         } else if (d->kind == ST_DE_GLOBAL) {
+            ST_expr_t *slit = NULL;
             ST_sym_t *sym = ST_sym_for_decl(sema, d);
             ST_ty_t *ty = sym ? sym->t : NULL;
             if (!ty)

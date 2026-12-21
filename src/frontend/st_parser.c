@@ -3560,9 +3560,17 @@ b8 ST_parse(ST_arena_t *arena, ST_tokens_t tokens, ST_string_t src, ST_string_t 
         d->file = start_tok && start_tok->file.len ? start_tok->file : file;
         ST_da_append_arena(arena, &out->decls, d);
     }
+    u32 nested_at = out->decls.count;
     ST_forrange(0, p->nested_fns.count)
         ST_da_append_arena(arena, &out->decls, p->nested_fns.items[i]);
     ST_propagate_struct_generics(p->arena, &out->decls);
     ST_impl_finish(p, out, file);
+    u32 nested_n = p->nested_fns.count, tail = out->decls.count - nested_at - nested_n;
+    if (nested_n && tail) {
+        memmove(&out->decls.items[nested_at], &out->decls.items[nested_at + nested_n],
+                tail * sizeof(*out->decls.items));
+        memcpy(&out->decls.items[nested_at + tail], p->nested_fns.items,
+               nested_n * sizeof(*out->decls.items));
+    }
     return p->n_errors == 0;
 }

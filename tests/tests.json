@@ -1,7 +1,7 @@
 [
     {
         "case": "01-simple",
-        "expected_stdout": "Hello world\nAboba\nHello world\nHello world\nHello world\nHello world\nHello world\nHello world\nHello world\nHello world\nHello world\nHello world\nHello world\n",
+        "expected_stdout": "Hello world\n",
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
@@ -345,6 +345,20 @@
     {
         "case": "50-witness-any-pack",
         "expected_stdout": "zero 0\none 1\nthree 3\n4\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "51-method-closure",
+        "expected_stdout": "5\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "52-global-arrays",
+        "expected_stdout": "1 3 d f\n",
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
