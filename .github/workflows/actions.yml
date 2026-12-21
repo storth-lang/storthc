@@ -1,3 +1,4 @@
+# TODO: Add windows test cases.
 name: Storth Compiler Workflow
 on:
   push:
@@ -9,12 +10,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+
     - name: Install Binutils and GCC
       run: sudo apt-get install -y nasm binutils gcc
+
     - name: Build (nob)
       run: cc -o nob nob.c
+
     - name: Build (storthc)
       run: ./nob build
+
     - name: Run tests
       run: ./nob test
 
+  build-windows-msvc:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup MSVC
+      uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+
+    - name: Install NASM
+      run: choco install nasm -y
+
+    - name: Build (nob)
+      shell: cmd
+      run: cl /nologo /Fe:nob.exe nob.c
+
+    - name: Build (storthc)
+      shell: cmd
+      run: nob.exe build
