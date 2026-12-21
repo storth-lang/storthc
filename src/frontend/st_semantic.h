@@ -124,6 +124,9 @@ typedef struct {
 
     b8 hit_comp_error;
 
+    // Set from ST_sema_opts_t: the program is a library, 'main' is not special.
+    b8 no_entry;
+
     u32 expr_depth;
     ST_stmts_t pending_comptime_blocks;
 
@@ -131,6 +134,17 @@ typedef struct {
     b8 ct_vm_busy;
 } ST_sema_t;
 
+typedef struct {
+    // @note: Do not require an entry point. 'main' is neither demanded, wrapped
+    // (void main -> i32 main) nor checked, so a program may have no 'main' at all
+    // (wasm modules, object files used as libraries). A 'main' that does exist is
+    // then just an ordinary function.
+    b8 no_entry;
+} ST_sema_opts_t;
+
+b8 ST_sema_run_ex(ST_arena_t *arena, ST_program_t *prog, ST_string_t src, ST_string_t file,
+                  ST_srcmap_t *srcs, ST_sema_t *out, const ST_sema_opts_t *opts);
+// Same as ST_sema_run_ex with default options (an entry point is required).
 b8 ST_sema_run(ST_arena_t *arena, ST_program_t *prog, ST_string_t src, ST_string_t file,
                ST_srcmap_t *srcs, ST_sema_t *out);
 

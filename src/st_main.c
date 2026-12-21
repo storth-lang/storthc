@@ -22,6 +22,7 @@
 #include "backend/st_address_sanitizer.h"
 #include "backend/st_dwarf.h"
 #include "backend/st_nasm.h"
+#include "backend/st_wasm.h"
 #include "frontend/st_lexer.h"
 #include "frontend/st_load.h"
 #include "frontend/st_module.h"
@@ -29,6 +30,7 @@
 #include "frontend/st_semantic.h"
 #include "frontend/comptime/st_comptime.h"
 #include "frontend/comptime/st_comptime_compile.h"
+#include "middle/st_abi.h"
 #include "middle/st_lower.h"
 #include "middle/st_opt.h"
 #include "utils/st_cli.h"
@@ -104,6 +106,8 @@
 #define ST_CT_CACHE_GLOB "storthc-ct-*"
 #endif
 
+#define ST_WASM_SUFFIX ".wasm"
+
 static void st_error(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -146,8 +150,164 @@ typedef enum {
     ST_STAGE_ASM,
     ST_STAGE_OBJ,
     ST_STAGE_EXE,
+    ST_STAGE_WASM,
     ST_STAGE_RUN,
 } st_stage_t;
+
+// @note: A target decides which backend + toolchain a 'build' goes through
+//   host : nasm + system linker -> native executable (default)
+//   wasm : built-in wasm backend, no external tools -> .wasm module
+// To add one: extend the enum, g_targets[], and handle it in main()'s build branch
+typedef enum {
+    ST_TARGET_HOST,
+    ST_TARGET_WASM,
+    ST_TARGET_COUNT,
+} st_target_t;
+
+typedef struct {
+    const char *name;
+    const char *desc;
+    b8 (*probe)(char *why, size_t cap);
+} st_target_info_t;
+
+static b8 st_tool_in_path(const char *name) {
+#ifdef _WIN32
+    char buf[MAX_PATH];
+    return SearchPathA(NULL, name, ".exe", MAX_PATH, buf, NULL) != 0;
+#else
+    const char *path = getenv("PATH");
+    if (!path || !*path)
+        return 0;
+    const char *p = path;
+    for (;;) {
+        const char *end = strchr(p, ':');
+        size_t dlen = end ? (size_t)(end - p) : strlen(p);
+        char full[4096];
+        // An empty PATH entry means the current directory.
+        if (dlen == 0)
+            snprintf(full, sizeof(full), "./%s", name);
+        else
+            snprintf(full, sizeof(full), "%.*s/%s", (int)dlen, p, name);
+        struct stat st;
+        if (stat(full, &st) == 0 && S_ISREG(st.st_mode) && access(full, X_OK) == 0)
+            return 1;
+        if (!end)
+            return 0;
+        p = end + 1;
+    }
+#endif
+}
+
+static const char *st_host_triple(void) {
+#if defined(__x86_64__) || defined(_M_X64)
+#define ST_ARCH_STR "x86_64"
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define ST_ARCH_STR "aarch64"
+#else
+#define ST_ARCH_STR "unknown"
+#endif
+#if defined(_WIN32)
+    return ST_ARCH_STR "-windows";
+#elif defined(__APPLE__)
+    return ST_ARCH_STR "-macos";
+#elif defined(__linux__)
+    return ST_ARCH_STR "-linux";
+#else
+    return ST_ARCH_STR "-unknown";
+#endif
+}
+
+static b8 st_probe_host(char *why, size_t cap) {
+#ifdef _WIN32
+    const char *linker = "link";
+#else
+    const char *linker = "ld";
+#endif
+    b8 has_nasm = st_tool_in_path("nasm");
+    b8 has_ld = st_tool_in_path(linker);
+    if (has_nasm && has_ld)
+        return 1;
+    snprintf(why, cap, "missing from PATH: %s%s%s", has_nasm ? "" : "nasm",
+             (!has_nasm && !has_ld) ? ", " : "", has_ld ? "" : linker);
+    return 0;
+}
+
+static b8 st_probe_wasm(char *why, size_t cap) {
+    (void)why;
+    (void)cap;
+    return 1;
+}
+
+static const st_target_info_t g_targets[ST_TARGET_COUNT] = {
+    [ST_TARGET_HOST] = {"host", "native executable for this machine", st_probe_host},
+    [ST_TARGET_WASM] = {"wasm", "WebAssembly module (--noentry builds one without 'main')", st_probe_wasm},
+};
+
+// NULL means "not given" -> host
+static b8 st_target_parse(const char *name, st_target_t *out) {
+    if (!name || !*name) {
+        *out = ST_TARGET_HOST;
+        return 1;
+    }
+    for (u32 i = 0; i < ST_TARGET_COUNT; i++) {
+        if (strcmp(name, g_targets[i].name) == 0) {
+            *out = (st_target_t)i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void st_print_targets(void) {
+    char why[ST_TARGET_COUNT][128] = {{0}};
+    b8 avail[ST_TARGET_COUNT];
+    for (u32 i = 0; i < ST_TARGET_COUNT; i++)
+        avail[i] = g_targets[i].probe(why[i], sizeof(why[i]));
+
+    printf("Available targets:\n");
+    for (u32 i = 0; i < ST_TARGET_COUNT; i++) {
+        if (!avail[i])
+            continue;
+        if (i == ST_TARGET_HOST)
+            printf("  %-6s %s  [%s] (default)\n", g_targets[i].name, g_targets[i].desc,
+                   st_host_triple());
+        else
+            printf("  %-6s %s\n", g_targets[i].name, g_targets[i].desc);
+    }
+    b8 header = 0;
+    for (u32 i = 0; i < ST_TARGET_COUNT; i++) {
+        if (avail[i])
+            continue;
+        if (!header) {
+            printf("\nUnavailable on this machine:\n");
+            header = 1;
+        }
+        printf("  %-6s %s (%s)\n", g_targets[i].name, g_targets[i].desc, why[i]);
+    }
+}
+
+// Handles 'storthc -t list' and 'storthc build -t list' (also --target / '=' forms) before
+// the normal parse, so it works without a subcommand or a source file
+static b8 st_wants_target_list(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        const char *val = NULL;
+        if (strcmp(a, "-") == 0)
+            break; // everything after a lone '-' is pass-through
+        if (!strcmp(a, "-t") || !strcmp(a, "--target") || !strcmp(a, "-target"))
+            val = i + 1 < argc ? argv[i + 1] : NULL;
+        else if (!strncmp(a, "-t=", 3))
+            val = a + 3;
+        else if (!strncmp(a, "--target=", 9))
+            val = a + 9;
+        else if (!strncmp(a, "-target=", 8))
+            val = a + 8;
+        if (val && strcmp(val, "list") == 0)
+            return 1;
+    }
+    return 0;
+}
+/* ---- targets end ---- */
 
 static char *st_abs_path_cstr(ST_arena_t *arena, const char *path) {
     ST_string_t s = ST_abs_path(arena, path);
@@ -189,7 +349,7 @@ static char *st_temp_unique(ST_arena_t *arena, const char *stem, const char *ext
     return st_temp_path(arena, name);
 }
 
-static char *st_default_exe_name(ST_arena_t *arena, const char *path) {
+static char *st_default_out_name(ST_arena_t *arena, const char *path, const char *suffix) {
     const char *base = path;
     for (const char *p = path; *p; p++)
         if (*p == '/' || *p == '\\')
@@ -202,10 +362,10 @@ static char *st_default_exe_name(ST_arena_t *arena, const char *path) {
     u32 out_len = dot ? (u32)(dot - base) : len;
     if (out_len == 0)
         out_len = len;
-    u32 suffix_len = (u32)strlen(ST_EXE_SUFFIX);
+    u32 suffix_len = (u32)strlen(suffix);
     char *out = ST_arena_push(arena, out_len + suffix_len + 1);
     memcpy(out, base, out_len);
-    memcpy(out + out_len, ST_EXE_SUFFIX, suffix_len + 1);
+    memcpy(out + out_len, suffix, suffix_len + 1);
     return out;
 }
 
@@ -451,7 +611,7 @@ static void st_ct_load_ldflag_libs(strings_t *ldflags) {
 
 // @note: the cli.h library's own 'strings_t' (a bare char**) is what
 // -import_dir values arrive as; ST_modules_process wants an 'ST_strings_t'
-// (ST_string_t entries, arena-backed) instead. Convert once at the call site.
+// (ST_string_t entries, arena-backed) instead
 static ST_strings_t st_convert_strings(ST_arena_t *arena, strings_t *in) {
     ST_strings_t out = {0};
     if (!in)
@@ -464,6 +624,8 @@ static ST_strings_t st_convert_strings(ST_arena_t *arena, strings_t *in) {
 }
 
 static bool g_no_opt = false, g_opt_stats = false;
+// --noentry: the program is a library; no 'main' is required, wrapped or emitted
+static bool g_no_entry = false;
 
 static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, const char *output,
                      strings_t *ldflags, strings_t *import_dirs, i32 *run_exit_code, b8 no_debug,
@@ -512,7 +674,8 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
     ST_TIME_MARK(&t_frontend);
 
 #ifndef _WIN32
-    if (!ST_asan_instrument(arena, &prog, &srcs)) {
+    // The ASan runtime is NASM code, so it only exists for the host target
+    if (stage != ST_STAGE_WASM && !ST_asan_instrument(arena, &prog, &srcs)) {
         st_error("asan instrumentation failed");
         goto done;
     }
@@ -526,7 +689,8 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
     }
 
     ST_sema_t sema = {0};
-    if (!ST_sema_run(arena, &prog, src, file, &srcs, &sema)) {
+    ST_sema_opts_t sema_opts = {.no_entry = g_no_entry};
+    if (!ST_sema_run_ex(arena, &prog, src, file, &srcs, &sema, &sema_opts)) {
         st_error("semantic analysis for '%s' failed", path);
         goto done;
     }
@@ -542,7 +706,8 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         }
 
         if (comptime_main) {
-            if (stage == ST_STAGE_ASM || stage == ST_STAGE_OBJ || stage == ST_STAGE_EXE) {
+            if (stage == ST_STAGE_ASM || stage == ST_STAGE_OBJ || stage == ST_STAGE_EXE ||
+                stage == ST_STAGE_WASM) {
                 fprintf(stderr,
                         "storthc: 'main' is marked '#comptime' -- it has no object code to "
                         "emit, only 'dump ir', 'dump ast', or 'run' are meaningful for it\n");
@@ -593,6 +758,9 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
     }
 
     ST_ir_module_t mod = {0};
+    // Comptime code already ran on the host; from here on the program is lowered for its target
+    if (stage == ST_STAGE_WASM)
+        ST_abi_set_target(ST_ABI_WASM32);
     if (!ST_lower_program(arena, &prog, &sema, src, file, &mod)) {
         st_error("lowering '%s' to IR failed", path);
         goto done;
@@ -615,6 +783,26 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         goto done;
     }
 
+    if (stage == ST_STAGE_WASM) {
+        const char *wasm_path = output ? output : st_default_out_name(arena, path, ST_WASM_SUFFIX);
+        FILE *wf = fopen(wasm_path, "wb");
+        if (!wf) {
+            st_error("could not open '%s' for writing", wasm_path);
+            goto done;
+        }
+        // @note: the backend builds '_start' around 'main' unless --noentry was given
+        b8 wasm_ok = ST_wasm_generate(wf, &mod, src, file, !g_no_entry, 0);
+        fclose(wf);
+        ST_TIME_MARK(&t_backend_write);
+        if (!wasm_ok) {
+            remove(wasm_path);
+            st_error("wasm code generation failed for '%s'", path);
+            goto done;
+        }
+        ok = 1;
+        goto done;
+    }
+
     const char *asm_path = stage == ST_STAGE_ASM ? (output ? output : "test.asm")
                                                   : st_temp_unique(arena, "storthc_build", ".asm");
     if (stage != ST_STAGE_ASM)
@@ -625,7 +813,7 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         goto done;
     }
 
-    b8 asm_ok = ST_nasm_generate(f, &mod, src, file, 1, want_debug);
+    b8 asm_ok = ST_nasm_generate(f, &mod, src, file, !g_no_entry, want_debug);
     ST_TIME_MARK(&t_backend_write);
 #ifndef _WIN32
     if (asm_ok) {
@@ -657,7 +845,7 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         goto done;
     }
 
-    const char *exe_path = output ? output : st_default_exe_name(arena, path);
+    const char *exe_path = output ? output : st_default_out_name(arena, path, ST_EXE_SUFFIX);
     if (!st_append_link(arena, &procs, exe_path, obj_path, ldflags))
         goto done;
     if (!st_run_step(&procs, "linking"))
@@ -718,6 +906,11 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (st_wants_target_list(argc, argv)) {
+        st_print_targets();
+        return 0;
+    }
+
     ST_arena_t *arena = ST_arena_alloc();
     st_clean_comptime_cache(arena);
 
@@ -741,7 +934,19 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(dump_ir, "optstats", optstats_desc, &g_opt_stats);
 
     command_t *build = cli_command(
-        root, "build", "Build source into an executable");
+        root, "build", "Build source for a target (default: host executable)");
+
+    // @note: The driver should not be aware of any entry point 'main'
+    char *target_build = NULL;
+    cli_create_flag_string(build, "target",
+                           "Target to build for: host (default), wasm. Use '-t list' to show "
+                           "the targets available on this machine",
+                           &target_build);
+    cli_alias(build, "target", 't');
+    cli_create_flag_bool(build, "noentry",
+                         "Do not require an entry point: 'main' is not needed (wasm library "
+                         "module; for host only together with -c or -s)",
+                         &g_no_entry);
 
     bool no_debug = false, quiet = false, emit_obj = false, emit_asm = false;
     strings_t import_dirs = {0};
@@ -760,10 +965,10 @@ int main(int argc, char **argv) {
     char *src_build = NULL, *out_build = NULL;
     strings_t build_ldflags = {0};
     cli_positional(build, "source", "Storth source file", &src_build, true);
-    cli_create_flag_string(build, "output", "Output path (default: test, test.o with -c, test.asm with -s)",
+    cli_create_flag_string(build, "output", "Output path (default: <source>, <source>.wasm for wasm; test.o with -c, test.asm with -s)",
                            &out_build);
     cli_alias(build, "output", 'o');
-    cli_create_flag_bool(build, "obj", "Stop after assembling: emit an object file", &emit_obj);
+    cli_create_flag_bool(build, "obj", "Stop after assembling: emit an object file (host target only)", &emit_obj);
     cli_alias(build, "obj", 'c');
     cli_create_flag_bool(build, "asm", "Stop after codegen: emit NASM assembly", &emit_asm);
     cli_alias(build, "asm", 's');
@@ -830,10 +1035,36 @@ int main(int argc, char **argv) {
     else if (active == dump_ir)
         ok = st_compile(arena, src_ir, ST_STAGE_IR, NULL, NULL, NULL, NULL, 0, 0);
     else if (active == build) {
-        if (emit_asm && emit_obj)
+        st_target_t target;
+        if (!st_target_parse(target_build, &target)) {
+            st_error("unknown target '%s' (run 'storthc -t list' to see available targets)",
+                     target_build);
+            goto done;
+        }
+        if (emit_asm && emit_obj) {
             st_error("-c (object file) and -s (assembly) are mutually exclusive");
-        else {
+            goto done;
+        }
+        if (target == ST_TARGET_WASM) {
+            if (emit_asm || emit_obj) {
+                st_error("-%c has no meaning for target 'wasm': it always writes one finished "
+                         "module (use --noentry to build one without 'main')",
+                         emit_asm ? 's' : 'c');
+                goto done;
+            }
+            if (g_static_link || linker_build) {
+                st_error("--static and --linker only apply to the 'host' target");
+                goto done;
+            }
+            ok = st_compile(arena, src_build, ST_STAGE_WASM, out_build, NULL, &import_dirs, NULL,
+                            no_debug, quiet);
+        } else {
             st_stage_t stage = emit_asm ? ST_STAGE_ASM : emit_obj ? ST_STAGE_OBJ : ST_STAGE_EXE;
+            if (g_no_entry && stage == ST_STAGE_EXE) {
+                st_error("--noentry cannot produce an executable (nothing to start); "
+                         "add -c for an object file or -s for assembly");
+                goto done;
+            }
             st_split_flags(arena, linker_build, &build_ldflags);
             ok = st_compile(arena, src_build, stage, out_build, &build_ldflags, &import_dirs, NULL,
                             no_debug, quiet);
@@ -886,5 +1117,3 @@ done:
         return run_exit_code;
     return ok ? 0 : 1;
 }
-
-// TASK(20261211-190302): Make musl part of my main compiler runtime

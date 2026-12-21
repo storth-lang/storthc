@@ -10677,10 +10677,11 @@ static void ST_sema_check_main(ST_sema_t *se, ST_program_t *prog) {
                       "'main' must return a single integer type");
 }
 
-b8 ST_sema_run(ST_arena_t *arena, ST_program_t *prog, ST_string_t src, ST_string_t file,
-               ST_srcmap_t *srcs, ST_sema_t *out) {
+b8 ST_sema_run_ex(ST_arena_t *arena, ST_program_t *prog, ST_string_t src, ST_string_t file,
+                  ST_srcmap_t *srcs, ST_sema_t *out, const ST_sema_opts_t *opts) {
     ST_sema_t *se = out;
     *se = (ST_sema_t){0};
+    se->no_entry = opts && opts->no_entry;
     se->arena = arena;
     se->srcs = srcs;
     se->diag.src = src;
@@ -10703,14 +10704,21 @@ b8 ST_sema_run(ST_arena_t *arena, ST_program_t *prog, ST_string_t src, ST_string
     ST_pending_default_erases = (ST_pending_default_erases_t){0};
     ST_sema_synth_type_info(se);
     ST_sema_synth_any(se);
-    ST_sema_wrap_void_main(se, prog);
+    if (!se->no_entry)
+        ST_sema_wrap_void_main(se, prog);
     ST_sema_collect(se, prog);
     ST_sema_types(se, prog);
     ST_sema_check(se, prog);
     ST_sema_default_types(se, prog);
-    ST_sema_check_main(se, prog);
+    if (!se->no_entry)
+        ST_sema_check_main(se, prog);
 
     if (se->diag.n_errors == 0)
         ST_sema_run_comptime_blocks(se);
     return se->diag.n_errors == 0;
+}
+
+b8 ST_sema_run(ST_arena_t *arena, ST_program_t *prog, ST_string_t src, ST_string_t file,
+               ST_srcmap_t *srcs, ST_sema_t *out) {
+    return ST_sema_run_ex(arena, prog, src, file, srcs, out, NULL);
 }

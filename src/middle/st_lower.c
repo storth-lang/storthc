@@ -987,7 +987,6 @@ static ST_ir_inst_t *ST_lower_union_eq(ST_lower_ctx_t *c, ST_ir_inst_t *la, i32 
 }
 
 // Structural equality of two aggregates stored at (la + lo) and (ra + ro).
-// Returns a boolean-typed inst that is 1 when every field compares equal.
 static ST_ir_inst_t *ST_lower_agg_eq(ST_lower_ctx_t *c, ST_ir_inst_t *la, i32 lo, ST_ir_inst_t *ra,
                                      i32 ro, ST_ty_t *ty, ST_ty_t *boolty, u32 line, u32 col) {
     ST_ir_inst_t *acc = ST_ir_const_int(c->cur, boolty, 1);
@@ -4417,7 +4416,8 @@ static void ST_lower_fn_body_inner(ST_lower_ctx_t *c, ST_decl_t *d) {
     fn->file = d->file;
     ST_ty_t *fn_ty = fn->ty;
 
-    if (ST_string_eq_cstr(d->name, "main") &&
+    // Without an entry point 'main' is just another function name.
+    if (!c->sema->no_entry && ST_string_eq_cstr(d->name, "main") &&
         (fn_ty->rets.count != 1 || !ST_ty_is_int(fn_ty->rets.items[0]))) {
         ST_diag_error(&c->diag, d->line, d->col, "'main' must return a single integer type");
     }
@@ -4657,7 +4657,7 @@ b8 ST_lower_program(ST_arena_t *arena, ST_program_t *prog, ST_sema_t *sema, ST_s
     ST_ir_module_init(arena, file, out);
 
     ST_lower_ctx_t c = {0};
-    c.abi = ST_abi_host();
+    c.abi = ST_abi_target();
     c.arena = arena;
     c.module = out;
     c.sema = sema;

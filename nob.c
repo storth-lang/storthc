@@ -460,6 +460,7 @@ build:
 
     if (!add_to_build("backend/st_address_sanitizer.c", "st_address_sanitizer")) goto err;
     if (!add_to_build("backend/st_dwarf.c", "st_dwarf")) goto err;
+    if (!add_to_build("backend/st_wasm.c", "st_wasm")) goto err;
     {
         const char *nasm_deps[] = {
             SRC"/backend/st_nasm.c",
