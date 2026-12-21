@@ -488,13 +488,22 @@ build:
 
     Nob_File_Paths files = {0};
     if (!nob_read_entire_dir(BUILD, &files)) goto err;
+
     const char *test_obj = temp_sprintf("%s%s", TEST_TARGET, OBJ_EXT);
+    const char *main_obj = temp_sprintf("%s%s", "st_main", OBJ_EXT);
+
     for (size_t i = 0; i < files.count; ++i) {
         const char *f = files.items[i];
+
         if (!nob_sv_end_with(nob_sv_from_cstr(f), OBJ_EXT)) continue;
         if (strcmp(f, test_obj) == 0) continue;
+        if (strcmp(f, main_obj) == 0) continue;
+
         nob_da_append(&opt.others, temp_sprintf("%s/%s", BUILD, f));
     }
+
+    // Explicitly include the application entry point.
+    nob_da_append(&opt.others, temp_sprintf("%s/%s", BUILD, main_obj));
 
 #ifndef _WIN32
     if (!dynamic) nob_da_append(&opt.others, "-static");

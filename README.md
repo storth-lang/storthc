@@ -23,11 +23,11 @@ which then links dynamically:
 
 ```sh
 cc nob.c -o nob
-./nob
+./nob build
 ```
 
  ```sh
-./nob build system_lib -b
+./nob build system_lib
  ```
 
 
@@ -45,7 +45,8 @@ Do note that you have to be in developer mode to access the cl compiler. Then ru
 Also since we do not have stand alone linker you are always required to be in dev shell for windows so that it links the programs successfully.
 
 ```console
-./build.bat
+cl nob.c
+.\nob.exe build
 ```
 
 ## Papers and Ideas:
@@ -68,10 +69,10 @@ programming.
 - [ ] Self hosted
 - [ ] Independent IR
 - [ ] IR Optimization
-- [ ] Musl integration
+- [x] Musl integration
 - [ ] Custom C transpiler
 - [ ] Custom assembler
-- [ ] Incremental build system for windows
+- [x] Incremental build system for windows
 
 
 ## Libc integration
