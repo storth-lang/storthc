@@ -79,10 +79,15 @@ static b8 ST_load_expand(ST_load_ctx_t *ctx, ST_string_t path, ST_string_t from_
                 return 0;
             }
             ST_string_t rel = toks.items[i + 1].str;
-            u32 next = i + 2;
-            if (next < toks.count && toks.items[next].kind == ST_TSYMBOL &&
-                ST_string_eq_cstr(toks.items[next].text, ";"))
-                next++;
+            if (i + 2 >= toks.count || toks.items[i + 2].kind != ST_TSYMBOL ||
+                !ST_string_eq_cstr(toks.items[i + 2].text, ";")) {
+                fprintf(stderr,
+                        ST_COLOR_BOLD_RED "error: " ST_COLOR_RESET ST_sv_fmt
+                                          ":%u:%u: expected ';' after '#load'\n",
+                        ST_sv_args(canon), t->line, t->col);
+                return 0;
+            }
+            u32 next = i + 3;
 
             ST_token_t mark = *t;
 
