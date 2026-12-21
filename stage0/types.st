@@ -96,4 +96,3 @@ fn types_name() -> []string {
     }
     return buf;
 }
-

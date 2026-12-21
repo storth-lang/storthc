@@ -77,7 +77,7 @@ impl Reporter {
 
 handle := Diagnoster(Reporter) {
     fn error(self: *Self, loc: Source_Code_Location, fmt: string, args: any...) -> void {
-        if !self.admit(loc) then return;
+        if !self.admit(loc) { return; }
         eprint("{}:{}:{}: {}error{}: ", loc.filename, loc.line, loc.column, RED, RESET);
         eprint_args(fmt, args);
         eprint("\n");
@@ -93,7 +93,7 @@ handle := Diagnoster(Reporter) {
     }
 
     fn note(self: *Self, fmt: string, args: any...) -> void {
-        if self.skip_notes then return;
+        if self.skip_notes { return; }
         eprint("  {}note{}: ", CYAN, RESET);
         eprint_args(fmt, args);
         eprint("\n");

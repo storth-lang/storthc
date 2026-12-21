@@ -14,12 +14,12 @@ struct Lexer {
 
 impl Lexer {
     fn peek(self: *Self, n : i64 = 0) -> Option(char) {
-        if self.pos + n >= self.src.len then return .None;
+        if self.pos + n >= self.src.len { return .None; }
         return .Some(self.src[self.pos + n]);
     }
 
     fn advance(self: *Self) -> Option(char) {
-        if self.pos >= self.src.len then return .None;
+        if self.pos >= self.src.len { return .None; }
 
         c := self.src[self.pos];
         self.pos += 1;
@@ -48,7 +48,7 @@ impl Lexer {
             }
 
             c := self.advance();
-            if c == Option.Some('"') then break;
+            if c == Option.Some('"') { break; }
             if c == Option.Some('\\') {
                 if !self.lex_escape(&sb) {
                     self.lex_skip_line();
@@ -83,7 +83,7 @@ impl Lexer {
             while is_whitespace(self.peek()) and self.pos < self.src.len {
                 self.advance();
             }
-            if self.pos >= self.src.len then return .None;
+            if self.pos >= self.src.len { return .None; }
             c := self.peek();
             c2 := self.peek(1);
             t.loc.filename = self.loc.filename;
@@ -332,9 +332,9 @@ impl Lexer {
             save_pos := self.pos;
             save_line := self.loc.line;
             save_col := self.loc.column;
-            if n < buf.len - 1 then append_to_buf(self.advance(), &buf, &n);
+            if n < buf.len - 1 { append_to_buf(self.advance(), &buf, &n); }
             if sign == Option.Some('+') || sign == Option.Some('-') {
-                if n < buf.len - 1 then append_to_buf(self.advance(), &buf, &n);
+                if n < buf.len - 1 { append_to_buf(self.advance(), &buf, &n); }
             }
             if !is_digit(self.peek()) {
                 self.pos = save_pos;
@@ -357,8 +357,8 @@ impl Lexer {
         }
 
         buf[n] = cast(char)0;
-        if is_float then t.value.f = str_to_float(buf);
-        else then t.value.i = str_to_integer(buf[..n], 10);
+        if is_float { t.value.f = str_to_float(buf); }
+        else { t.value.i = str_to_integer(buf[..n], 10); }
         }
 
         if is_alpha(self.peek()) {
@@ -370,7 +370,7 @@ impl Lexer {
         }
 
         t.kind = .Integer;
-        if is_float then t.kind = .Float;
+        if is_float { t.kind = .Float; }
         t.loc = beg;
         t.name = self.src[start..self.pos];
         return true;
@@ -648,11 +648,11 @@ fn dump_tokens(tokens: []Token) {
     for i, t: tokens {
         print("{}:{}:{}: {} {}", t.loc.filename, t.loc.line, t.loc.column, enum_name(t.kind), t.name);
         if t.kind {
-            case .Integer    then print("    (= {})", t.value.i);
-            case .Float      then print("    (= {})", t.value.f);
-            case .String     then print("    (str = {})", t.value.str);
-            case .Identifier then print("    (str = {})", t.value.str);
-            case .Character  then print("    (= {})", t.value.c);
+            case .Integer    { print("    (= {})", t.value.i); }
+            case .Float      { print("    (= {})", t.value.f); }
+            case .String     { print("    (str = {})", t.value.str); }
+            case .Identifier { print("    (str = {})", t.value.str); }
+            case .Character  { print("    (= {})", t.value.c); }
             default {}
         }
         print("\n");

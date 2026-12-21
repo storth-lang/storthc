@@ -7,7 +7,7 @@ fn main(args: []string) -> i32 {
     tokens : [..]Token;
 
     buffer, ok := fs.read(path);
-    if !ok then return 1;
+    if !ok { return 1; }
 
     src := buffer.to_string();
     reporter := Reporter { src = src, max_errors = 20 };
@@ -19,7 +19,7 @@ fn main(args: []string) -> i32 {
     };
     while true {
         token := lexer.next();
-        if token.is_none() then break;
+        if token.is_none() { break; }
         array_add(&tokens, token.unwrap());
     }
 

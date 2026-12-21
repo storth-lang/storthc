@@ -1,5 +1,6 @@
 struct Parser {
     tokens: [..]Token;
+    error: Diagnoster;
     pos: u32;
     src: string;
     file: string;
@@ -25,6 +26,64 @@ struct Parser {
     cur_block_id: u32; // id of the innermost block being parsed (0 outside any body)
     in_comptime_scope: bool;
     expr_depth: u32;
+}
+
+impl Parser {
+    fn peek(self: *Self, i : i64 = 0) -> Option(*Token) {
+        if i < self.tokens.count { return .None; }
+        return .Some(&self.tokens.items[i]);
+    }
+
+    fn at_symbol(self: *Self, s: string) -> bool {
+        tok := self.peek();
+        if tok {
+            case Some(t) {
+                if t.name == s && t.kind == .Symbol {
+                    return true;
+                }
+            }
+            default { }
+        }
+        return false;
+    }
+
+    fn at_keyword(self: *Self, kw: Keywords) -> bool {
+        Keywords_List := keywords_to_string();
+        tok := self.peek();
+        if tok {
+            case Some(t) {
+                if t.name == Keywords_List[cast(i32)kw] && t.kind == .Keyword { return true; }
+            }
+            default { }
+        }
+        return false;
+    }
+
+    fn current_line(self: *Self) -> i32 {
+        tok := self.peek();
+        if tok {
+            case Some(t) { return t.loc.line; }
+            default {}
+        }
+
+        if self.tokens.count > 0 {
+            return self.tokens.items[self.tokens.count - 1].loc.line;
+        }
+        return 1;
+    }
+
+    fn current_column(self: *Self) -> i32 {
+        tok := self.peek();
+        if tok {
+            case Some(t) { return t.loc.line; }
+            default {}
+        }
+
+        if self.tokens.count > 0 {
+            return self.tokens.items[self.tokens.count - 1].loc.column;
+        }
+        return 1;
+    }
 }
 
 struct Srcs_Map {}

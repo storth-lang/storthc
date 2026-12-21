@@ -256,7 +256,7 @@ struct Statment {
         };
         switch_: struct {
             cond: *Expression;
-            cases: Cases;
+            cases: Case;
             exhaustive: bool;
         } ;
         while_: struct {
