@@ -22,6 +22,15 @@ To also build the `bind` command (C to storth transpiler) you need libclang and 
 which then links dynamically:
 
 ```sh
+./nob build system_lib --bind_generator
+```
+
+nob finds libclang through `llvm-config`; set `LLVM_CONFIG` to use another one. With nix, `nix build` builds it with the bind generator
+and `nix build .#storth` is the plain build without llvm. `nix develop` has llvm and nasm in the shell.
+
+The default build:
+
+```sh
 cc nob.c -o nob
 ./nob build
 ```
