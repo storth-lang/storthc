@@ -302,8 +302,7 @@ static void ST_modrw_tyexpr(ST_module_rw_t *rw, ST_tyexpr_t *te) {
                     ST_ht_generic_t any = ST_ht_get(&dep->all_decls, ST_mod_key(te->name));
                     if (any.tag)
                         ST_diag_error(rw->ctx->diag, te->line, te->col,
-                                      "'" ST_sv_fmt "' is private in module '" ST_sv_fmt
-                                      "' (missing 'pub')",
+                                      "'" ST_sv_fmt "' is private in module '" ST_sv_fmt "'",
                                       ST_sv_args(te->name), ST_sv_args(te->module_alias));
                     else
                         ST_diag_error(rw->ctx->diag, te->line, te->col,
@@ -421,8 +420,7 @@ static void ST_modrw_expr(ST_module_rw_t *rw, ST_expr_t *e) {
                         ST_ht_generic_t any = ST_ht_get(&dep->all_decls, ST_mod_key(e->field.name));
                         if (any.tag)
                             ST_diag_error(rw->ctx->diag, e->line, e->col,
-                                          "'" ST_sv_fmt "' is private in module '" ST_sv_fmt
-                                          "' (missing 'pub')",
+                                          "'" ST_sv_fmt "' is private in module '" ST_sv_fmt "'",
                                           ST_sv_args(e->field.name), ST_sv_args(base->name));
                         else
                             ST_diag_error(rw->ctx->diag, e->line, e->col,
@@ -942,5 +940,3 @@ b8 ST_modules_process(ST_arena_t *arena, ST_program_t *root_prog, ST_string_t ro
     root_prog->decls = merged;
     return ok && diag->n_errors == 0;
 }
-
-// TASK(20261217-201404): Remove pub error message from modules if we did write it.

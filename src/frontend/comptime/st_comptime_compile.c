@@ -1387,7 +1387,7 @@ static ST_decl_t *ST_ct_compile_native_call(ST_ct_compiler_t *cc, ST_expr_t *cal
     ST_string_t callee_name = callee_decl->name;
     if (!callee_decl->is_pub) {
         ST_ct_cfail(cc, call_expr->line, call_expr->col,
-                    "comptime: '" ST_sv_fmt "' has to be declared 'pub' to be called from "
+                    "comptime: '" ST_sv_fmt "' has to be public to be called from "
                     "#comptime (it's implemented in assembly)",
                     ST_sv_args(callee_name));
         return NULL;
@@ -3962,7 +3962,7 @@ static b8 ST_ct_emit_fn_value(ST_ct_compiler_t *cc, ST_string_t name, u32 line, 
     if (ST_ct_decl_needs_native(d)) {
         if (!d->is_pub) {
             ST_ct_cfail(cc, line, col,
-                        "comptime: '" ST_sv_fmt "' has to be declared 'pub' to be used from "
+                        "comptime: '" ST_sv_fmt "' has to be public to be used from "
                         "#comptime (it's implemented in assembly)",
                         ST_sv_args(name));
             return 0;

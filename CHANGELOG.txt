@@ -1,3 +1,7 @@
+2026-12-24
+- Removed the dedicated `then`, `pub` and `#as` diagnostics. `pub` is no longer a keyword and `#as` is no longer parsed
+  (it used to compile with a warning); all three now fail as ordinary syntax errors. Use `cast(Type) expr`.
+- The bind generator no longer prefixes declarations with `pub`.
 2026-12-21
 - wasm: integers no longer cross the module boundary as `i64`. An exported function declared with `i32`/`u32`/`i16`/`u8`/`bool`/`char`/enum
   parameters or result now has a 32 bit wasm signature (callable with plain JS numbers instead of BigInt), and an `extern fn` declared the same

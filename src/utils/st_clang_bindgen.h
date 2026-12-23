@@ -39,9 +39,6 @@ char *stbind_generate_string(const char *header_path,
 #ifndef STBIND_DETECT_ENUM_FLAGS
 #define STBIND_DETECT_ENUM_FLAGS 1   /* 1,2,4,8 enums become enum_flag */
 #endif
-#ifndef STBIND_PUB
-#define STBIND_PUB 1                 /* prefix every top-level decl with pub */
-#endif
 #ifndef STBIND_DEEP_DEFAULT
 #define STBIND_DEEP_DEFAULT 1        /* also bind headers pulled in by the input header */
 #endif
@@ -178,7 +175,7 @@ static char *cxstr(CXString s) {
 }
 
 static const char *const g_reserved[] = {
-    "fn", "struct", "enum", "extern", "pub", "null", "if", "else", "while", "for",
+    "fn", "struct", "enum", "extern", "null", "if", "else", "while", "for",
     "cast", "type_of", "type_info", "sizeof", "and", "or", "not", "default",
     "enum_flag", "union", "case", "return", "using", "break", "continue", "defer",
     "true", "false", "const", "static", "label", "goto", "impl",
@@ -2651,44 +2648,6 @@ static void emit_macro(CXTranslationUnit tu, CXCursor c, sb_t *out) {
 #endif
 }
 
-/* STBIND_PUB: prefix every top-level declaration line with `pub `. */
-static char *apply_pub(char *src) {
-    sb_t o;
-    sb_init(&o);
-    char *p = src;
-    while (*p) {
-        char *e = strchr(p, '\n');
-        size_t len = e ? (size_t)(e - p) : strlen(p);
-        int decl = 0;
-        if (len && p[0] != ' ' && p[0] != '/' && p[0] != '}' && p[0] != '\t') {
-            static const char *const kw[] = {"struct ", "enum ", "enum_flag ", "extern ",
-                                             "fn ", "using ", NULL};
-            for (int i = 0; kw[i]; i++)
-                if (!strncmp(p, kw[i], strlen(kw[i])))
-                    decl = 1;
-            if (!decl && (isalpha((unsigned char)p[0]) || p[0] == '_')) {
-                size_t j = 0;
-                while (j < len && (isalnum((unsigned char)p[j]) || p[j] == '_'))
-                    j++;
-                if (j + 4 <= len && !strncmp(p + j, " :: ", 4))
-                    decl = 1;
-            }
-        }
-        if (decl)
-            sb_append(&o, "pub ");
-        char *line = stbind_arena_push(len + 2);
-        memcpy(line, p, len);
-        line[len] = 0;
-        sb_append(&o, line);
-        if (e)
-            sb_append(&o, "\n");
-        if (!e)
-            break;
-        p = e + 1;
-    }
-    return o.data;
-}
-
 /*
  * Which headers do we bind?  The input header and any non-system header always.
  * With deep scope (default) also the system headers it pulls in (sys/socket.h ->
@@ -3051,15 +3010,7 @@ char *stbind_generate_string(const char *header_path,
     clang_disposeTranslationUnit(tu);
     clang_disposeIndex(index);
 
-#if STBIND_PUB
-    {
-        char *pubbed = apply_pub(final_out.data);
-        free(final_out.data);
-        return pubbed;
-    }
-#else
     return final_out.data;
-#endif
 }
 
 int stbind_generate(const char *header_path, const char *output_path,

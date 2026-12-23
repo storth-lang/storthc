@@ -296,7 +296,7 @@ void ST_dump_expr(FILE *out, ST_expr_t *e, u32 depth) {
         ST_dump_expr(out, e->index.index, depth + 1);
         break;
         case ST_EX_CAST:
-        fprintf(out, "cast #as ");
+        fprintf(out, "cast ");
         ST_dump_tyexpr(out, e->cast.to);
         fprintf(out, "\n");
         ST_dump_expr(out, e->cast.operand, depth + 1);
