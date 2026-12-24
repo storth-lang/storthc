@@ -40,11 +40,6 @@ static b8 ST_at_kw(ST_parser_t *p, ST_keyword_t kw) {
     return ST_tok_is_kw(ST_peek(p), kw);
 }
 
-static b8 ST_at_then(ST_parser_t *p) {
-    ST_token_t *t = ST_peek(p);
-    return t && t->kind == ST_TIDENT && ST_string_eq_cstr(t->text, "then");
-}
-
 static b8 ST_tok_is_compound_assign(ST_token_t *t) {
     static const char *ops[] = {"+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="};
     if (!t || t->kind != ST_TSYMBOL)
@@ -160,31 +155,6 @@ static void ST_perr_here(ST_parser_t *p, const char *fmt, ...) {
         ST_perr(p, ST_cur_line(p), ST_cur_col(p), "%s", buf);
 }
 
-// @note: a non-fatal, advisory diagnostic -- unlike ST_perr_tok, this never
-// increments p->n_errors (so it can never fail the build on its own) and
-// is silently skipped during speculative/backtracking parses, same as
-// errors are. Used for deprecation notices etc. where the code is still
-// valid and should keep compiling. Prints the same source-line-plus-caret
-// snippet ST_perr_tok does, so the warning shows the actual expression
-// being flagged, not just a bare line:col.
-static void ST_pwarn_tok(ST_parser_t *p, ST_token_t *t, const char *fmt, ...) {
-    if (p->suppress_errors)
-        return;
-    ST_string_t src = p->srcs ? ST_srcmap_get(p->srcs, t->file) : (ST_string_t){0};
-    if (!src.data)
-        src = p->src;
-    fprintf(stderr,
-            ST_COLOR_BOLD ST_sv_fmt ":%u:%u: " ST_COLOR_YELLOW
-                                    "warning: " ST_COLOR_RESET ST_COLOR_BOLD,
-            ST_sv_args(t->file), t->line, t->col);
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
-    va_end(ap);
-    fprintf(stderr, ST_COLOR_RESET "\n");
-    ST_snippet_src(src, t->line, t->col);
-}
-
 static void ST_sync_stmt(ST_parser_t *p) {
     i32 depth = 0;
     while (p->pos < p->n_tokens) {
@@ -211,7 +181,7 @@ static void ST_sync_decl(ST_parser_t *p) {
         if (depth == 0 && (ST_tok_is_kw(t, ST_kfn) || ST_tok_is_kw(t, ST_kstruct) ||
                            ST_tok_is_kw(t, ST_kenum) || ST_tok_is_kw(t, ST_kenum_flag) ||
                            ST_tok_is_kw(t, ST_kunion) || ST_tok_is_kw(t, ST_kextern) ||
-                           ST_tok_is_kw(t, ST_kconst) || ST_tok_is_kw(t, ST_kpub)))
+                           ST_tok_is_kw(t, ST_kconst)))
             return;
         if (ST_tok_is_symbol(t, "{"))
             depth++;
@@ -1143,34 +1113,7 @@ static const char *ST_match_binop(ST_parser_t *p, u32 level) {
     return NULL;
 }
 
-// @note: slices raw source text between two token boundaries -- token
-// .text spans point directly into the (arena-owned) source buffer, so a
-// span from 'from's start to 'to_excl's start is just pointer
-// subtraction; 'to_excl' NULL means "to end of source". Trims trailing
-// whitespace, since the end boundary lands at the start of whatever
-// comes right after (a space, a newline, etc.), not at the span's last
-// real character. Used to show the actual expression/type text in the
-// '#as' deprecation warning instead of a generic placeholder.
-static ST_string_t ST_span_between(ST_token_t *from, ST_token_t *to_excl, ST_string_t src) {
-    if (!from || !from->text.data)
-        return (ST_string_t){0};
-    u8 *start = from->text.data;
-    u8 *end = (to_excl && to_excl->text.data) ? to_excl->text.data : (src.data + src.len);
-    if (end < start)
-        return (ST_string_t){0};
-    u32 len = (u32)(end - start);
-    while (len > 0 && ST_iswhitespace((char)start[len - 1]))
-        len--;
-    return (ST_string_t){.data = start, .len = len};
-}
-
-// @note: 'cast(Type) expr' is prefix -- checked first, before ever calling
-// ST_parse_unary, since 'cast' is a keyword ST_parse_primary doesn't
-// otherwise handle. The postfix '#as' loop still runs afterward so the
-// two forms compose, e.g. 'cast(u32) x #as u64'. '#as' itself is
-// deprecated: every use warns (non-fatally) to prefer 'cast(Type) expr'.
 static ST_expr_t *ST_parse_cast_expr(ST_parser_t *p) {
-    ST_token_t *e_start = ST_peek(p);
     ST_expr_t *e;
     if (ST_at_kw(p, ST_kcast)) {
         ST_token_t *t = ST_peek(p);
@@ -1197,31 +1140,6 @@ static ST_expr_t *ST_parse_cast_expr(ST_parser_t *p) {
         e = ST_parse_unary(p);
         if (!e)
             return NULL;
-    }
-
-    while (ST_at_symbol(p, "#as")) {
-        ST_token_t *t = ST_peek(p);
-        ST_string_t warn_src = p->srcs ? ST_srcmap_get(p->srcs, t->file) : (ST_string_t){0};
-        if (!warn_src.data)
-            warn_src = p->src;
-        ST_string_t operand_src = ST_span_between(e_start, t, warn_src);
-        p->pos++;
-        u32 type_start_pos = p->pos;
-        ST_tyexpr_t *to = ST_parse_type(p);
-        if (!to)
-            return NULL;
-        ST_string_t type_src =
-            ST_span_between(ST_tok_at(p, type_start_pos), ST_peek(p), warn_src);
-        if (operand_src.len && type_src.len)
-            ST_pwarn_tok(p, t,
-                        "'#as' is deprecated, use 'cast(" ST_sv_fmt ") " ST_sv_fmt "' instead",
-                        ST_sv_args(type_src), ST_sv_args(operand_src));
-        else
-            ST_pwarn_tok(p, t, "'#as' is deprecated, use 'cast(Type) expr' instead");
-        ST_expr_t *c = ST_expr_new(p->arena, ST_EX_CAST, t->line, t->col);
-        c->cast.operand = e;
-        c->cast.to = to;
-        e = c;
     }
 
     return e;
@@ -1331,10 +1249,6 @@ static ST_stmt_t *ST_parse_if_else(ST_parser_t *p, ST_stmt_t *s, b8 is_comptime)
             if (!s->if_.else_stmt)
                 return NULL;
         } else {
-            if (ST_at_then(p)) {
-                ST_perr_here(p, "'then' was removed: write 'else { ... }'");
-                return NULL;
-            }
             ST_stmt_t *blk = ST_stmt_new(p->arena, ST_ST_BLOCK, et->line, et->col);
             if (!ST_expect_sym(p, "{"))
                 return NULL;
@@ -1355,11 +1269,6 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
     ST_expr_t *cond = ST_parse_cond(p);
     if (!cond)
         return NULL;
-
-    if (ST_at_then(p)) {
-        ST_perr_here(p, "'then' was removed: write 'if cond { ... }'");
-        return NULL;
-    }
 
     if (!ST_expect_sym(p, "{"))
         return NULL;
@@ -1396,7 +1305,7 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
                     return NULL;
                 ST_da_append_arena(p->arena, &c.values, v);
             }
-            if (ST_at_symbol(p, ":") || ST_at_then(p)) {
+            if (ST_at_symbol(p, ":")) {
                 ST_perr_here(p, is_case ? "case bodies must be braced: 'case value { ... }'"
                                         : "default bodies must be braced: 'default { ... }'");
                 return NULL;
@@ -1706,7 +1615,7 @@ static ST_stmt_t *ST_parse_stmt(ST_parser_t *p) {
     }
 
     if (t->kind == ST_TSYMBOL && t->text.len > 1 && t->text.data[0] == '#' &&
-        !ST_string_eq_cstr(t->text, "#as") && !ST_string_eq_cstr(t->text, "#if") &&
+        !ST_string_eq_cstr(t->text, "#if") &&
         !ST_string_eq_cstr(t->text, "#comp_error") && !ST_string_eq_cstr(t->text, "#for")) {
         ST_perr_tok(p, t, "'" ST_sv_fmt "' is not supported in storthc yet", ST_sv_args(t->text));
         return NULL;
@@ -2641,10 +2550,6 @@ static b8 ST_parse_impl_block(ST_parser_t *p) {
     while (!ST_at_symbol(p, "}") && p->pos < p->n_tokens) {
         if (ST_parse_scope_directive(p))
             continue;
-        if (ST_at_kw(p, ST_kpub)) {
-            ST_perr_here(p, "'pub' was removed: methods are public by default write '#scope_file' before the private ones");
-            return 0;
-        }
         b8 is_pub = !p->scope_file;
         if (!ST_at_kw(p, ST_kfn)) {
             ST_perr_here(p, "expected 'fn' inside an impl block");
@@ -3228,12 +3133,6 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
     ST_token_t *t = ST_peek(p);
     if (!t)
         return NULL;
-    if (ST_tok_is_kw(t, ST_kpub)) {
-        ST_perr_tok(p, t, "'pub' was removed: declaration by public by default, write"
-            "'#scope_file' to make everything below it private to the file and '#scope_export' to go back");
-        p->pos++;
-        return NULL;
-    }
     b8 is_pub = !p->scope_file;
 
     ST_where_clauses_t wheres = {0};

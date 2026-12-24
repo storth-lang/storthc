@@ -6,7 +6,6 @@
     ST_KEYWORD(ST_kstruct, "struct")                                                               \
     ST_KEYWORD(ST_kenum, "enum")                                                                   \
     ST_KEYWORD(ST_kextern, "extern")                                                               \
-    ST_KEYWORD(ST_kpub, "pub")                                                                     \
     ST_KEYWORD(ST_knull, "null")                                                                   \
     ST_KEYWORD(ST_kif, "if")                                                                       \
     ST_KEYWORD(ST_kelse, "else")                                                                   \

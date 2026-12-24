@@ -152,6 +152,22 @@ bool sync_build_mode(const char *mode) {
     return write_entire_file(stamp, mode, strlen(mode));
 }
 
+#ifndef _WIN32
+const char *llvm_config(Cmd *cmd, const char *flag) {
+    const char *tool = getenv("LLVM_CONFIG");
+    if (!tool || !*tool) tool = LLVM_CONFIG;
+    const char *tmp = temp_sprintf("%s/llvm_config.txt", BUILD);
+    String_Builder out = {0};
+    cmd_append(cmd, tool, flag);
+    if (!cmd_run(cmd, .stdout_path = tmp)) return NULL;
+    if (!read_entire_file(tmp, &out)) return NULL;
+    while (out.count > 0 && (out.items[out.count - 1] == '\n' || out.items[out.count - 1] == '\r'))
+        out.count--;
+    sb_append_null(&out);
+    return nob_delete_file(tmp) && out.items[0] ? out.items : NULL;
+}
+#endif
+
 const char *system_crt_dir(Cmd *cmd, String_Builder *sb) {
 #ifdef _WIN32
     (void)cmd;
@@ -377,6 +393,21 @@ build:
     if (!sync_build_mode(system_lib
                          ? (dynamic ? "system-dynamic" : "system-static")
                          : dynamic ? "musl-dynamic" : "musl-static")) goto err;
+    const char *llvm_include = NULL;
+    const char *llvm_libdir = NULL;
+    if (bind_generator) {
+#ifdef _WIN32
+        nob_log(NOB_ERROR, "the bind generator is only supported on Linux");
+        goto err;
+#else
+        llvm_include = llvm_config(&cmd, "--includedir");
+        llvm_libdir = llvm_config(&cmd, "--libdir");
+        if (!llvm_include || !llvm_libdir) {
+            nob_log(NOB_ERROR, "could not query llvm-config, install libclang or set LLVM_CONFIG to its path");
+            goto err;
+        }
+#endif
+    }
     if (system_lib) {
         crt_dir = system_crt_dir(&cmd, &crt_sb);
         if (!crt_dir) goto err;
@@ -477,6 +508,7 @@ build:
     opt.macros.enabled = true;
     opt.main_rebuild = true;
     opt.extensions = true;
+    if (llvm_include) nob_da_append(&opt.others, temp_sprintf("-I%s", llvm_include));
     if (!add_to_build("st_main.c", "st_main")) goto err;
     opt.extensions = false;
     if (!nob_procs_wait_and_reset(&procs)) goto err;
@@ -508,6 +540,11 @@ build:
 #ifndef _WIN32
     if (!dynamic) nob_da_append(&opt.others, "-static");
     if (system_lib) nob_da_append(&opt.others, "-lm");
+    if (llvm_libdir) {
+        nob_da_append(&opt.others, temp_sprintf("-L%s", llvm_libdir));
+        nob_da_append(&opt.others, temp_sprintf("-Wl,-rpath,%s", llvm_libdir));
+        nob_da_append(&opt.others, "-lclang");
+    }
 #endif
 
     opt.src = false;
@@ -534,7 +571,7 @@ install:
         if (!nob_copy_file(BUILD"/"TARGET EXE_EXT, temp_sprintf("%s/bin/%s%s", prefix, TARGET, EXE_EXT))) goto err;
 #ifndef _WIN32
         const char *root = temp_sprintf("%s/musl-build/root", BUILD);
-        if (!system_lib) {
+        if (nob_file_exists(root) == 1) {
             cmd_append(&cmd, "cp", "-a", temp_sprintf("%s/lib/.", root), temp_sprintf("%s/lib", prefix));
             if (!cmd_run(&cmd)) goto err;
             cmd_append(&cmd, "cp", "-a", temp_sprintf("%s/include/.", root), temp_sprintf("%s/include", prefix));
@@ -598,6 +635,5 @@ err:
 // TASK(20261211-110511): Add proper module path and install option support.
 // TASK(20261211-110512): Make this cli flag parser self explorable
 // TASK(20261210-115419): Packaging and musl part of my source code
-// TASK(20261214-011121): Add llvm-config build facility built into nob.
 // TASK(20261216-145006): Make subcommands be combinable
 #include "src/utils/st_cli.c"

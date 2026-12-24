@@ -1,5 +1,5 @@
 # Remove pub error message from modules if we did write it.
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 100
 - TAGS:
