@@ -100,7 +100,7 @@ impl Lexer {
                 continue;
             }
 
-            // Chaining c.is_some() and is_digit(c.unwrap()) results into asan error.
+            // TODO: Chaining c.is_some() and is_digit(c.unwrap()) results into asan error.
             if c.is_some() {
                 if is_digit(c) {
                     if self.lex_number(&t) { return .Some(t); }
@@ -177,6 +177,11 @@ impl Lexer {
         }
 
         c := self.advance();
+        // if c.is_some() {
+        //      if c.unwrap() {
+        //      }
+        // }
+        //
         if c {
             case Some(ch) {
             if ch {
@@ -195,7 +200,7 @@ impl Lexer {
                 }
             }
             }
-            // @dunno: Should this be an error
+            // @note: dunno if this should be an error
             default {}
         }
 

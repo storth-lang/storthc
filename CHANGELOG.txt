@@ -1,4 +1,5 @@
 2026-12-24
+- Fixed memory corruption when calling a function with a `name := ""` parameter, which made `Option.unwrap()` segfault.
 - Removed the dedicated `then`, `pub` and `#as` diagnostics. `pub` is no longer a keyword and `#as` is no longer parsed
   (it used to compile with a warning); all three now fail as ordinary syntax errors. Use `cast(Type) expr`.
 - The bind generator no longer prefixes declarations with `pub`.

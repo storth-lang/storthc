@@ -15,7 +15,7 @@
 
 #define STORTHC_VERSION_MAJOR 0
 #define STORTHC_VERSION_MINOR 2
-#define STORTHC_VERSION_PATCH 4
+#define STORTHC_VERSION_PATCH 5
 
 #define PREFIX(usr) temp_sprintf("%s/%s", (usr), ".local")
 #define INSTALL_DIR "bin"

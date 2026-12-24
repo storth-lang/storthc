@@ -362,5 +362,12 @@
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
+    },
+    {
+        "case": "53-inferred-string-default",
+        "expected_stdout": "v=97 m=[]\nv=98 m=[ab]\n5\n5\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
     }
 ]

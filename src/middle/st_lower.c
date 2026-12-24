@@ -24,8 +24,6 @@ struct ST_lower_defers_t {
     u32 count, capacity;
 };
 
-// Names whose binding was replaced by a shadowing declaration, so the previous
-// binding can be restored when the inner scope ends.
 typedef struct {
     ST_string_t name;
     void *old;
@@ -2093,6 +2091,12 @@ static u32 ST_lower_variadic_fixed_count(ST_fn_sig_t *sig, ST_expr_t *callee) {
     return ~0u;
 }
 
+static ST_ty_t *ST_lower_param_ty(ST_lower_ctx_t *c, ST_param_t *p) {
+    if (p->te)
+        return ST_lower_tyexpr(c, p->te);
+    return p->def ? p->def->ty : NULL;
+}
+
 static ST_ir_inst_t *ST_lower_call_raw(ST_lower_ctx_t *c, ST_expr_t *e) {
     ST_fn_sig_t *sig = NULL;
     b8 direct =
@@ -2109,7 +2113,7 @@ static ST_ir_inst_t *ST_lower_call_raw(ST_lower_ctx_t *c, ST_expr_t *e) {
         u32 n_params = sig->params.count;
         max_args = 0;
         ST_forrange(0, n_params) {
-            ST_ty_t *pty = ST_lower_tyexpr(c, sig->params.items[i].te);
+            ST_ty_t *pty = ST_lower_param_ty(c, &sig->params.items[i]);
             if (pty && (pty->kind == ST_TY_STRUCT || pty->kind == ST_TY_TAG_UNION ||
                        pty->kind == ST_TY_ARRAY || pty->kind == ST_TY_DYN_ARRAY ||
                        pty->kind == ST_TY_SLICE || pty->kind == ST_TY_STRING))
@@ -2167,7 +2171,7 @@ static ST_ir_inst_t *ST_lower_call_raw(ST_lower_ctx_t *c, ST_expr_t *e) {
                 args[n_args++] = ST_ir_const_int(c->cur, c->sema->tys.prim[ST_ti32], 0);
                 continue;
             }
-            ST_ty_t *pty = ST_lower_tyexpr(c, sig->params.items[i].te);
+            ST_ty_t *pty = ST_lower_param_ty(c, &sig->params.items[i]);
             if (ST_lower_push_array_as_slice_arg(c, args, &n_args, re, pty))
                 continue;
             if (ST_lower_push_ptr_view_arg(c, args, &n_args, re, pty))
@@ -2199,7 +2203,7 @@ static ST_ir_inst_t *ST_lower_call_raw(ST_lower_ctx_t *c, ST_expr_t *e) {
             {
                 ST_ty_t *pty = NULL;
                 if (sig && i < sig->params.count)
-                    pty = ST_lower_tyexpr(c, sig->params.items[i].te);
+                    pty = ST_lower_param_ty(c, &sig->params.items[i]);
                 else {
                     ST_ty_t *ft = e->call.callee ? e->call.callee->ty : NULL;
                     if (ft && ft->kind == ST_TY_PTR && ft->inner && ft->inner->kind == ST_TY_FN)
