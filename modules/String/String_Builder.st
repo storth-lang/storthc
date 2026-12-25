@@ -6,12 +6,12 @@ struct String_Builder {
 }
 
 impl String_Builder {
-    fn reserve(self: *Self, size : u32 = 256) {
+    fn reserve(self: *Self, size : u32 = 256, elem : u32 = sizeof(String_Builder) + sizeof(*char)) {
         self.allocator = allocator;
         if self.count >= self.capacity {
             if self.capacity {
-                case 0 { self.capacity = size; }
-                default { self.capacity *= 2; }
+                case 0 { self.capacity = size * elem; }
+                default { self.capacity *= 2 * elem; }
             }
             self.data = self.allocator.reallocate(self.data, self.capacity).unwrap();
         }

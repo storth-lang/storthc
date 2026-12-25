@@ -1,6 +1,6 @@
 fn alive_based_on_file(loc := #caller_location) {
     path :: loc.filename;
-    input, _:= fs.read(path);
+    input, _ := fs.read(path);
 
     sv := input.to_string();
     line: string;
@@ -15,7 +15,6 @@ fn main(args: []string) -> i32 {
     return 0;
 }
 
-#import "Prelude";
+#import "Core";
 #import "String";
 #import "Io";
-

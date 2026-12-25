@@ -232,7 +232,7 @@
     },
     {
         "case": "34-ufcs",
-        "expected_stdout": "|fn alive_based_on_file(loc := #caller_location) {|\n|    path :: loc.filename;|\n|    input, _:= fs.read(path);|\n||\n|    sv := input.to_string();|\n|    line: string;|\n|    while sv.len > 0 {|\n|        line, sv = split(sv, '\\n');|\n|        println(\"|{}|\", line);|\n|    }|\n|}|\n||\n|fn main(args: []string) -> i32 {|\n|    alive_based_on_file();|\n|    return 0;|\n|}|\n||\n|#import \"Prelude\";|\n|#import \"String\";|\n|#import \"Io\";|\n||\n",
+        "expected_stdout": "|fn alive_based_on_file(loc := #caller_location) {|\n|    path :: loc.filename;|\n|    input, _ := fs.read(path);|\n||\n|    sv := input.to_string();|\n|    line: string;|\n|    while sv.len > 0 {|\n|        line, sv = split(sv, '\\n');|\n|        println(\"|{}|\", line);|\n|    }|\n|}|\n||\n|fn main(args: []string) -> i32 {|\n|    alive_based_on_file();|\n|    return 0;|\n|}|\n||\n|#import \"Core\";|\n|#import \"String\";|\n|#import \"Io\";|\n",
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""

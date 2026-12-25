@@ -7,7 +7,7 @@ fn describe(c: Color) -> string {
 
 fn main() -> i32 {
     c := Color.Green;
-    println("{} {} {}", 
+    println("{} {} {}",
             enum_name(Color.Red),
             enum_name(c),
             describe(.Blue));
@@ -17,4 +17,3 @@ fn main() -> i32 {
 }
 
 #import "Core";
-#import "Prelude";

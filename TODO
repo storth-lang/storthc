@@ -9,7 +9,7 @@
 - [ ] Have an interface for creating and executing process between windows and linux.
 - [x] Have tester.c with its own test framework with sha256 and custom file format
 - [ ] Make the linker and assembler bakeable programs.
-- [ ] Add support for wasm.
+- [x] Add support for wasm.
 - [ ] Libclang parsing should only be added as a compiler module. Hard depending on build time is stupid.
 - [ ] Majority of the directives feature do not work yet. We will add support for each one.
 - [x] Make the comptime block interpreterd and also uses byte code.
@@ -173,14 +173,14 @@ If object file already exists it should not rebuild in windows in linux this is 
 - [ ] Remove absolute paths from expected output
 
 # Remove fasm
-- [ ] Delete `src/backend/st_fasm_x86_64_linux.c`, `src/backend/st_fasm.h` "20261205-131747"
-- [ ] `st_main.c`: remove include, `use_fasm` params/branches, 4 `--fasm` flags, `FASM` const
-- [ ] `st_dwarf.c/.h`: remove `ST_dwarf_emit_fasm_asan_lines`
-- [ ] `st_address_sanitizer.c/.h`: remove fasm runtime src and `use_fasm` arg
-- [ ] `st_ir.h`: remove fasm comment
-- [ ] `TODO`, `CHANGELOG.txt`, `tasks/20260921-023501`, CLI docs: update
-- [ ] `grep -rni fasm .` returns nothing
-- [ ] Decide keep/delete `st_nasm_x64_win32.c`
+- [x] Delete `src/backend/st_fasm_x86_64_linux.c`, `src/backend/st_fasm.h` "20261205-131747"
+- [x] `st_main.c`: remove include, `use_fasm` params/branches, 4 `--fasm` flags, `FASM` const
+- [x] `st_dwarf.c/.h`: remove `ST_dwarf_emit_fasm_asan_lines`
+- [x] `st_address_sanitizer.c/.h`: remove fasm runtime src and `use_fasm` arg
+- [x] `st_ir.h`: remove fasm comment
+- [x] `TODO`, `CHANGELOG.txt`, `tasks/20260921-023501`, CLI docs: update
+- [x] `grep -rni fasm .` returns nothing
+- [x] Decide keep/delete `st_nasm_x64_win32.c`
 
 # cbuild
 - [ ] `cbuild.c` bootstrap (`cc -o cbuild cbuild.c`), includes `src/utils/*.c`
@@ -578,6 +578,8 @@ fn bb_patch_u64(b: *Byte_Buffer, at: s64, v: u64)
 
 Jai-style plan. Built-in plugins like `@format` live in `modules/compiler/default_plugins/`.
 
+-- TODO: Use epoll and Inotify for build system.
+
 - [ ] Workspace and Build_Options
 - [ ] Message union (File, Import, Decl_Typechecked, Phase, Complete)
 - [ ] Message intercept loop
@@ -643,3 +645,5 @@ fn string_literal_value(e: Expr) -> Option
 - [ ] Utf8 or Unicode
 - [ ] Rand
 - [ ] Json (after Map, String_Builder and Fs exist, since it uses all three)
+
+# When using inotify and epoll for linux and kernel-que for bsd

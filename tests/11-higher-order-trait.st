@@ -44,5 +44,5 @@ fn main() -> i8 {
     return 0;
 }
 
-#import "Prelude";
+#import "Core";
 #import "Array";

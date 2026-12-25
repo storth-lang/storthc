@@ -1,7 +1,3 @@
-#import "Prelude";
-#import "Mem";
-#import "Array";
-
 union Object {
     Boolean(bool);
     Number(f64);
@@ -453,3 +449,7 @@ fn json_free(json: *Json) {
     for i: 0..blocks { allocator.deallocate(cast(*void)json.blocks.items[i]); }
     array_reset(&json.blocks);
 }
+
+#import "Core";
+#import "Mem";
+#import "Array";

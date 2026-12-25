@@ -508,7 +508,7 @@ fn eprintln(fmt: string, args: $T...) {
     out_flush(&o);
 }
 
-fn panic(type: logKind, loc: Source_Code_Location, fmt: string, args: $T...) -> noreturn {
+fn panic(fmt: string, loc: Source_Code_Location, type: logKind = logKind.Error,  args: $T...) -> noreturn {
     o : Out;
     o.fd = 2;
     o.fmt = fmt;
@@ -530,14 +530,14 @@ fn panic(type: logKind, loc: Source_Code_Location, fmt: string, args: $T...) -> 
 }
 
 fn todo(msg: string, loc := #caller_location, args: $T...) -> noreturn {
-    panic(logKind.Todo, loc, msg, ...args);
+    panic(msg, loc, logKind.Todo, ...args);
 }
 
 fn log_error(msg: string, loc := #caller_location, args: $T...) -> noreturn {
-    panic(logKind.Error, loc, msg, ...args);
+    panic(msg, loc, logKind.Error,  ...args);
 }
 
 fn assert(cond: bool, msg: string = "assertion failed", loc := #caller_location, args: $T...) -> void {
     if cond { return; }
-    panic(logKind.Assert, loc, msg, ...args);
+    panic(msg, loc, logKind.Assert,  ...args);
 }

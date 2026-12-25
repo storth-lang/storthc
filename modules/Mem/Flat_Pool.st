@@ -26,8 +26,10 @@ impl Flat_Pool {
                 loc := #caller_location) -> *void {
         assert(self.capacity > 0, "Trying to allocate on non initialized pool", loc);
         cur := cast(u64)self.base + self.used;
+
         aligned := (cur + (align - 1)) & ~(align - 1);
         new_used := (aligned - cast(u64)self.base) + size;
+
         if new_used > self.capacity or new_used < self.used { return null; }
         self.used = new_used;
         return cast(*void)aligned;
@@ -53,7 +55,7 @@ impl Flat_Pool {
             fn copy(self: *Self, ptr: *void, ptr2 : *void, size : u32) -> void {
                 Libc.memcpy(ptr, ptr2, cast(u64)size);
             }
-            fn deallocate(self: *Self, ptr: *void) -> void { }
+            fn deallocate(self: *Self, ptr: *void) -> void {}
         };
         return a;
     }

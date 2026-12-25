@@ -345,6 +345,7 @@ static b8 ST_global_init_is_const(ST_sema_t *se, ST_ty_t *ty, ST_expr_t *v);
 static b8 ST_tyexpr_generics_bound(ST_tyexpr_t *te, ST_ht_t *bindings);
 static b8 ST_ctor_normalize(ST_sema_t *se, ST_expr_t *e, b8 allow_bare, ST_ty_t *expect);
 static b8 ST_lit_takes_expected(ST_sema_t *se, ST_expr_t *e, ST_ty_t *expect);
+static b8 ST_is_infer_ctor(ST_expr_t *e);
 static void ST_enum_expect_walk(ST_sema_t *se, ST_expr_t *e, ST_ty_t *expect);
 static b8 ST_ct_eval_expr(ST_sema_t *se, ST_expr_t *e, ST_ct_val_t *out, b8 report_errors);
 static ST_ct_vm_t *ST_ct_vm_acquire(ST_sema_t *se);
@@ -4319,14 +4320,14 @@ static void ST_mark_tag_operand(ST_expr_t *e) {
 static ST_ty_t *ST_type_binary(ST_sema_t *se, ST_expr_t *e) {
     ST_ty_t *l = NULL;
     ST_ty_t *r = NULL;
-    if (ST_try_binary_overload(se, e))
-        return ST_type_expr(se, e);
     if (ST_op_is(e->bin.op, "==", "!=")) {
         if (ST_is_kind_access(e->bin.l))
             ST_mark_tag_operand(e->bin.r);
         if (ST_is_kind_access(e->bin.r))
             ST_mark_tag_operand(e->bin.l);
     }
+    if (ST_try_binary_overload(se, e))
+        return ST_type_expr(se, e);
     b8 ldot = ST_op_is(e->bin.op, "==", "!=") && ST_has_dot_leaf(e->bin.l);
     b8 rdot = ST_op_is(e->bin.op, "==", "!=") && ST_has_dot_leaf(e->bin.r);
     if (ldot && !rdot) {
@@ -4673,7 +4674,7 @@ static b8 ST_plain_fn_accepts(ST_sema_t *se, ST_sym_t *cand, ST_expr_t *call) {
         return 0;
     for (u32 k = 0; k < n_args && k < n_params; k++) {
         ST_arg_t *arg = &call->call.args.items[k];
-        if (arg->name.len || ST_dot_field(arg->value) ||
+        if (arg->name.len || ST_dot_field(arg->value) || ST_is_infer_ctor(arg->value) ||
             (arg->value->kind == ST_EX_STRUCT_LIT && arg->value->struct_lit.is_bracket_lit))
             continue;
         if (arg->value->kind == ST_EX_IDENT) {
@@ -4739,7 +4740,7 @@ static ST_decl_t *ST_select_fn_template(ST_sema_t *se, ST_string_t name, ST_expr
     for (u32 k = 0; k < n_typed; k++) {
         ST_arg_t *arg = &call->call.args.items[k];
         // literals that take their type from the parameter can't be typed in isolation
-        if (arg->name.len || ST_dot_field(arg->value) ||
+        if (arg->name.len || ST_dot_field(arg->value) || ST_is_infer_ctor(arg->value) ||
             (arg->value->kind == ST_EX_STRUCT_LIT && arg->value->struct_lit.is_bracket_lit))
             continue;
         if (arg->value->kind == ST_EX_IDENT) {
@@ -5646,7 +5647,7 @@ static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
         ST_ty_t *pt = (fnty && i < fnty->params.count) ? fnty->params.items[i] : NULL;
         ST_ty_t *at;
         ST_enum_expect_walk(se, av, pt);
-        if (pt && ST_dot_field(av) && ST_lit_takes_expected(se, av, pt)) {
+        if (pt && (ST_dot_field(av) || ST_is_infer_ctor(av)) && ST_lit_takes_expected(se, av, pt)) {
             at = ST_type_struct_lit(se, av, pt);
             av->ty = at;
         } else if (av->kind == ST_EX_STRUCT_LIT && av->struct_lit.is_bracket_lit) {
@@ -6112,10 +6113,22 @@ static ST_ty_t *ST_type_field(ST_sema_t *se, ST_expr_t *e) {
                 return NULL;
             }
             ST_forrange(0, vs->count) if (ST_string_eq(vs->items[i].name, e->field.name)) {
-                if (is_union && !e->field.tag_only && !sym->decl->tag_union.generics.count &&
-                    !ST_variant_declares_payload(&vs->items[i]) &&
-                    ST_ctor_normalize(se, e, 1, NULL))
-                    return ST_type_struct_lit(se, e, NULL);
+                if (is_union && !e->field.tag_only &&
+                    !ST_variant_declares_payload(&vs->items[i])) {
+                    if (sym->decl->tag_union.generics.count) {
+                        ST_diag_error(&se->diag, e->line, e->col,
+                                      "cannot infer the generic arguments of '" ST_sv_fmt "." ST_sv_fmt
+                                      "'; write them out, e.g. '" ST_sv_fmt "(i64)." ST_sv_fmt
+                                      "', or give the destination a type",
+                                      ST_sv_args(ST_decl_display_name(sym->decl)),
+                                      ST_sv_args(e->field.name),
+                                      ST_sv_args(ST_decl_display_name(sym->decl)),
+                                      ST_sv_args(e->field.name));
+                        return NULL;
+                    }
+                    if (ST_ctor_normalize(se, e, 1, NULL))
+                        return ST_type_struct_lit(se, e, NULL);
+                }
                 return is_union ? se->tys.prim[ST_ti64] : t;
             }
             ST_diag_error(&se->diag, e->line, e->col,
@@ -6709,6 +6722,33 @@ static void ST_enum_expect_walk(ST_sema_t *se, ST_expr_t *e, ST_ty_t *expect) {
         ST_enum_expect_walk(se, e->unary.operand, expect);
 }
 
+// '_' in an explicit generic argument list, e.g. 'Option(_).None': infer this one.
+static b8 ST_tyexpr_is_infer(ST_tyexpr_t *te) {
+    return te && te->kind == ST_TE_NAME && !te->module_alias.len &&
+           ST_string_eq_cstr(te->name, "_");
+}
+
+static b8 ST_has_infer_arg(ST_tyexprs_t *args) {
+    ST_forrange(0, args->count) if (ST_tyexpr_is_infer(args->items[i])) return 1;
+    return 0;
+}
+
+// 'Type(_).Variant' / 'Type(_).Variant(x)', before or after constructor rewriting.
+static b8 ST_is_infer_ctor(ST_expr_t *e) {
+    if (e->kind == ST_EX_STRUCT_LIT)
+        return ST_has_infer_arg(&e->struct_lit.generic_args);
+    ST_expr_t *f = e->kind == ST_EX_CALL ? e->call.callee : e;
+    if (!f || f->kind != ST_EX_FIELD || !f->field.base || f->field.base->kind != ST_EX_CALL)
+        return 0;
+    ST_expr_t *base = f->field.base;
+    ST_forrange(0, base->call.args.count) {
+        ST_expr_t *a = base->call.args.items[i].value;
+        if (a && a->kind == ST_EX_IDENT && ST_string_eq_cstr(a->name, "_"))
+            return 1;
+    }
+    return 0;
+}
+
 static b8 ST_lit_takes_expected(ST_sema_t *se, ST_expr_t *e, ST_ty_t *expect) {
     ST_enum_expect_walk(se, e, expect);
     b8 expects_union = expect && expect->kind == ST_TY_TAG_UNION;
@@ -6717,7 +6757,10 @@ static b8 ST_lit_takes_expected(ST_sema_t *se, ST_expr_t *e, ST_ty_t *expect) {
         return 0;
     if (!e->struct_lit.type_name.len)
         return 1;
-    if (e->struct_lit.generic_args.count || !expects_union)
+    // fully spelled out arguments need no expected type; '_' ones can use it
+    b8 spelled = e->struct_lit.generic_args.count &&
+                 !ST_has_infer_arg(&e->struct_lit.generic_args);
+    if (spelled || !expects_union)
         return 0;
     ST_sym_t *tmpl = ST_sym_find_in(&se->templates, e->struct_lit.type_name);
     return tmpl && tmpl->decl && tmpl->decl->kind == ST_DE_TAG_UNION;
@@ -6794,17 +6837,55 @@ static ST_ty_t *ST_type_union_lit(ST_sema_t *se, ST_expr_t *e, ST_ty_t *ut) {
     return ut;
 }
 
-static ST_ty_t *ST_infer_union_lit(ST_sema_t *se, ST_expr_t *e, ST_decl_t *td) {
+static ST_ty_t *ST_infer_union_lit(ST_sema_t *se, ST_expr_t *e, ST_decl_t *td, ST_ty_t *expect) {
     ST_ht_t bindings;
     ST_ht_init(se->arena, &bindings, 8);
+
+    // 'Type(A, _)': bind the arguments that were written, then fill the '_' ones from the
+    // expected type when it is an instance of the same union.
+    ST_tyexprs_t *gargs = &e->struct_lit.generic_args;
+    if (gargs->count) {
+        if (gargs->count != td->tag_union.generics.count) {
+            ST_diag_error(&se->diag, e->line, e->col,
+                          "'" ST_sv_fmt "' takes %u generic argument(s), got %u",
+                          ST_sv_args(td->name), td->tag_union.generics.count, gargs->count);
+            return NULL;
+        }
+        ST_inst_info_t *info =
+            expect && expect->kind == ST_TY_TAG_UNION ? ST_inst_info_find(se, expect) : NULL;
+        if (info && info->tmpl != td)
+            info = NULL;
+        ST_forrange(0, gargs->count) {
+            ST_ty_t *at = NULL;
+            if (!ST_tyexpr_is_infer(gargs->items[i])) {
+                at = ST_resolve_tyexpr(se, gargs->items[i]);
+                if (!at)
+                    return NULL;
+            } else if (info)
+                at = info->args.items[i];
+            if (!at)
+                continue;
+            ST_string_t g = td->tag_union.generics.items[i];
+            ST_ht_generic_t *hk = ST_arena_push(se->arena, sizeof(*hk));
+            hk->tag = g.data;
+            hk->size = g.len;
+            ST_ht_set(&bindings, hk, (ST_ht_generic_t){.tag = at, .size = 0});
+        }
+    }
+
+    ST_tyexpr_t *payload_te = NULL;
     if (e->struct_lit.inits.count == 2 && e->struct_lit.inits.items[0].value->kind == ST_EX_IDENT) {
         ST_string_t vname = e->struct_lit.inits.items[0].value->name;
         ST_expr_t *pv = e->struct_lit.inits.items[1].value;
         b8 untyped_lit = pv->kind == ST_EX_STRUCT_LIT && !pv->struct_lit.type_name.len;
         ST_forrange(0, td->tag_union.variants.count) {
             ST_variant_spec_t *v = &td->tag_union.variants.items[i];
-            if (!ST_string_eq(v->name, vname) || !v->payload || untyped_lit)
+            if (!ST_string_eq(v->name, vname) || !v->payload)
                 continue;
+            payload_te = v->payload;
+            // nothing left to learn from the payload: let it be typed against the variant
+            if (untyped_lit || (gargs->count && ST_tyexpr_generics_bound(v->payload, &bindings)))
+                break;
             ST_ty_t *vt = ST_type_expr(se, pv);
             if (vt)
                 ST_unify_tyexpr(se, v->payload, vt, &bindings, pv->line, pv->col);
@@ -6817,6 +6898,10 @@ static ST_ty_t *ST_infer_union_lit(ST_sema_t *se, ST_expr_t *e, ST_decl_t *td) {
         ST_string_t g = td->tag_union.generics.items[i];
         ST_ht_generic_t k = {.tag = g.data, .size = g.len};
         ST_ty_t *bound = (ST_ty_t *)ST_ht_get(&bindings, k).tag;
+        // A '_' that the chosen variant never uses (the T of 'Option(_).None') and that
+        // no expected type pins down has no value to describe: make it 'void'.
+        if (!bound && gargs->count && !(payload_te && ST_find_generic_use(payload_te, g)))
+            bound = ST_ty_prim(&se->tys, ST_tvoid);
         if (!bound) {
             ST_diag_error(&se->diag, e->line, e->col,
                           "could not infer generic parameter '$" ST_sv_fmt
@@ -6919,7 +7004,9 @@ static ST_ty_t *ST_type_struct_lit(ST_sema_t *se, ST_expr_t *e, ST_ty_t *expect)
     b8 is_struct_lit = lit_tmpl && lit_tmpl->decl && lit_tmpl->decl->kind == ST_DE_STRUCT;
     b8 is_union_lit = lit_tmpl && lit_tmpl->decl && lit_tmpl->decl->kind == ST_DE_TAG_UNION;
 
-    if (e->struct_lit.type_name.len && e->struct_lit.generic_args.count) {
+    if (is_union_lit && ST_has_infer_arg(&e->struct_lit.generic_args)) {
+        return ST_infer_union_lit(se, e, lit_tmpl->decl, expect);
+    } else if (e->struct_lit.type_name.len && e->struct_lit.generic_args.count) {
         if (!is_struct_lit && !is_union_lit)
             ST_diag_error(&se->diag, e->line, e->col, "'" ST_sv_fmt " ' is not a generic type",
                           ST_sv_args(e->struct_lit.type_name));
@@ -6947,7 +7034,7 @@ static ST_ty_t *ST_type_struct_lit(ST_sema_t *se, ST_expr_t *e, ST_ty_t *expect)
             expect && expect->kind == ST_TY_TAG_UNION ? ST_inst_info_find(se, expect) : NULL;
         if (expect_info && expect_info->tmpl == lit_tmpl->decl)
             return ST_type_union_lit(se, e, expect);
-        return ST_infer_union_lit(se, e, lit_tmpl->decl);
+        return ST_infer_union_lit(se, e, lit_tmpl->decl, expect);
     } else if (ST_string_eq_cstr(e->struct_lit.type_name, "Self") && se->cur_fn_decl &&
                se->cur_fn_decl->kind == ST_DE_FN &&
                (se->cur_fn_decl->fn.is_method || se->cur_fn_decl->fn.self_te)) {
@@ -7007,7 +7094,7 @@ static ST_ty_t *ST_type_struct_lit(ST_sema_t *se, ST_expr_t *e, ST_ty_t *expect)
             t = ST_ty_for_decls(&se->tys, sym->decl);
     } else if (expect && expect->kind == ST_TY_TAG_UNION) {
         if (expect->decl->tag_union.generics.count)
-            return ST_infer_union_lit(se, e, expect->decl);
+            return ST_infer_union_lit(se, e, expect->decl, expect);
         return ST_type_union_lit(se, e, expect);
     } else if (expect && expect->kind == ST_TY_STRUCT && expect->decl &&
                expect->decl->struct_.generics.count) {
@@ -9062,6 +9149,13 @@ static void ST_check_stmt(ST_sema_t *se, ST_stmt_t *s) {
             ST_ty_t *ct = ST_type_expr(se, s->switch_.cond);
             if (ST_prepare_union_switch(se, s, &ct))
                 break;
+            if (ST_is_kind_access(s->switch_.cond)) {
+                ST_forrange(0, s->switch_.cases.count) {
+                    ST_case_t *c = &s->switch_.cases.items[i];
+                    for (u32 k = 0; k < c->values.count; k++)
+                        ST_mark_tag_operand(c->values.items[k]);
+                }
+            }
             if (ct && ct->kind == ST_TY_TAG_UNION) {
                 ST_complete_ty(se, ct);
                 u32 n_variants = ct->decl->tag_union.variants.count;

@@ -46,5 +46,5 @@ fn main() -> i32 {
 }
 
 #import "Hash_Table";
-#import "Prelude";
+#import "Core";
 

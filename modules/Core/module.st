@@ -67,11 +67,11 @@ impl Result {
         }
     }
 
-    fn unwrap(self: Self, msg := "", loc := #caller_location) -> $O {
+    fn unwrap(self: Self, msg := "Got error {}", loc := #caller_location) -> $O {
         if self {
             case Ok(v) { return v; }
             case Err(e) {
-                panic(msg, loc);
+                panic(msg, loc, e);
             }
         }
     }
@@ -109,10 +109,6 @@ impl Result {
     }
 }
 
-// TASK(20261217-201326): Have a format specifier for acceping variadic in panic handler
-fn panic(msg := "", loc:= #caller_location) -> noreturn {
-    Libc.printf("%s:%d:%d: Panic %s\n", loc.filename, loc.line, loc.column, cstr(msg));
-    exit(1);
-}
-
 #import "Libc";
+#import "Os";
+#load "log.st";

@@ -80,7 +80,7 @@
 
 #define ST_STR2(x) #x
 #define ST_STR(x) ST_STR2(x)
-#define STORTHC_VERSION_STRING                                                                 \
+#define STORTHC_VERSION_STRING                                                                  \
     ST_STR(STORTHC_VERSION_MAJOR) "." ST_STR(STORTHC_VERSION_MINOR) "." ST_STR(                 \
         STORTHC_VERSION_PATCH)
 
@@ -157,7 +157,6 @@ typedef enum {
 // @note: A target decides which backend + toolchain a 'build' goes through
 //   host : nasm + system linker -> native executable (default)
 //   wasm : built-in wasm backend, no external tools -> .wasm module
-// To add one: extend the enum, g_targets[], and handle it in main()'s build branch
 typedef enum {
     ST_TARGET_HOST,
     ST_TARGET_WASM,

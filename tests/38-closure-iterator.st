@@ -27,7 +27,6 @@ fn main() -> i32 {
     return 0;
 }
 
-#import "Prelude";
 #import "Array";
 #import "Mem";
 #import "Core";

@@ -11,16 +11,14 @@ Firstly there are three types of arrays to learn about in storth.
 Arrays are first class so they hold a pointer and a len field built in.
 */
 
-fn array_reserve(arr: *[..]$T, size: i32 = 256) -> void {
+fn array_reserve(arr: *[..]$T, size := 256, elem := sizeof($T)) -> void {
     if arr.capacity == 0 {
-        arr.capacity = cast(i64) size;
+        arr.capacity = cast(i64) (size * elem);
     } else {
-        arr.capacity *= 2;
+        arr.capacity *= 2 * cast(i64) elem;
     }
 
-    bytes := cast(u32) arr.capacity * cast(u32) sizeof($T);
-
-    arr.items = allocator.reallocate(arr.items, bytes).unwrap();
+    arr.items = allocator.reallocate(arr.items, cast(u32)arr.capacity).unwrap();
 }
 
 fn array_push(arr: *[..]any, item: any) -> void {

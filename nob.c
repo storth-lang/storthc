@@ -332,11 +332,13 @@ int main(int argc, char **argv) {
     command_t *dynamic_cmd = cli_command(build_cmd, "dynamic", "Build with musl and link it dynamically");
     command_t *clean_cmd = cli_command(cmd_t, "clean", "This will remove the entire build directory created as artifact");
     command_t *install_cmd = cli_command(cmd_t, "install", temp_sprintf("Install to storth to %s directory", PREFIX(usr ? usr : ".")));
+    command_t *debug_cmd = cli_command(cmd_t, "debug", "Will run storthc compiler and attach it to the debugger");
 
     bool dynamic = false;
     bool system_lib = false;
     bool system_dynamic = false;
     bool bind_generator = false;
+    bool run_debug = false;
 
     cli_create_flag_bool(system_lib_cmd, "dynamic", "Link the system libc dynamically instead of statically",
                          &system_dynamic);
@@ -375,10 +377,12 @@ int main(int argc, char **argv) {
         system_lib = true;
 #endif
         goto build;
+    } else if (active == debug_cmd) {
+        run_debug = true;
+        goto build;
     }
     cli_usage(cli);
     goto err;
-
 clean:
     {
         if (!nob_delete_directory(BUILD)) goto err;
@@ -553,7 +557,21 @@ build:
 
     nob_log(NOB_INFO, "[%s] is built successfully at %s directory%s (%s)\n", TARGET EXE_EXT, BUILD,
             bind_generator ? " with the bind generator" : "", dynamic ? "dynamic" : "static");
+
+    if (run_debug) {
+        cmd.count = 0;
+
+        cmd_append(&cmd,
+            "gdbserver",
+            "127.0.0.1:1234",
+            "./build/storthc",
+            "build"
+        );
+
+        if (!cmd_run(&cmd)) goto err;
+    }
     goto suc;
+
 
 install:
     {
