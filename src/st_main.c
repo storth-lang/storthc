@@ -995,7 +995,7 @@ int main(int argc, char **argv) {
     char *linker_run = NULL;
     cli_create_flag_string(run, "linker", linker_desc, &linker_run);
 
-    command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
+    command_t *bind = cli_command(root, "bind", "Transpile a C file into storth file");
 #ifdef ST_BIND_GENERATOR
     char *src_bind  = NULL;
     char *out_bind  = NULL;
