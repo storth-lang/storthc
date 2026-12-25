@@ -21,7 +21,8 @@ For every case the runner
   3. compares the exit status and stdout with the row in tests.json
   4. deletes the exe
 
-A failing build is its own result ([BLD!]) and prints the compiler output. A
+An unexpected build failure is its own result ([BLD!]) and prints the compiler
+output. A
 build or a run longer than -timeout seconds (default 30) is killed: [TIME].
 stderr is not part of the snapshot, it is only shown when a test fails.
 
@@ -50,9 +51,11 @@ good way to write a test for a bug that is not fixed yet: it fails until the
 compiler is fixed. A case that has no row is "never recorded". A row whose .st
 file is gone is dropped (with a warning) and removed by `-a prune`.
 
-A row that was recorded while the build failed has the comment
-"Failed to build on record". It keeps reporting [BLD!] until the build works
-and the case is recorded again.
+Recording a case whose build fails stores the compiler output in
+"expected_stdout", its exit status in "expected_status" and sets
+"expected_build_fail": 1. Replay then passes only if the build still fails with
+the same status and output. Build timeouts and exit statuses 126 and 127 (the
+compiler could not be run) are never recorded as expected failures.
 
 ## Actions (-a)
 

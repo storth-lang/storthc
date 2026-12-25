@@ -34,8 +34,8 @@ impl Table {
 
     fn ensure_init(self: *Self, loc : Source_Code_Location) {
         has_alloc := cast(*void) self.allocator.self != null;
-        has_hash  := cast(*void) self.hash_fn.call != null;
-        has_cmp   := cast(*void) self.cmp_fn.call != null;
+        has_hash  := cast(*void) self.hash_fn != null;
+        has_cmp   := cast(*void) self.cmp_fn != null;
 
         if has_alloc { return; }
 
@@ -47,12 +47,12 @@ impl Table {
     }
 
     fn hash_of(self: *Self, key: $K) -> u32 {
-        if cast(*void) self.hash_fn.call == null { return hash(key); }
+        if cast(*void) self.hash_fn == null { return hash(key); }
         return self.hash_fn(key);
     }
 
     fn keys_equal(self: *Self, a: $K, b: $K) -> bool {
-        if cast(*void) self.cmp_fn.call == null { return cmp(a, b); }
+        if cast(*void) self.cmp_fn == null { return cmp(a, b); }
         return self.cmp_fn(a, b);
     }
 

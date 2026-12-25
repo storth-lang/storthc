@@ -14,8 +14,8 @@ fn scaled(k: i32, v: i32) -> i32 {
 fn main() -> i32 {
     a := 10;
     b := 3;
-    f := fn(x: i32) -> i32 |a, b| { return x * a + b; };
-    print("multi: {}\n", f(2));
+    f := fn(x: i32, a: any, b: any) -> i32 { return x * a + b; };
+    print("multi: {}\n", f(2, a, b));
     a = 1000;
     print("copy: {}\n", f(2));
 

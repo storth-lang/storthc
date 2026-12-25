@@ -30,7 +30,6 @@ typedef struct {
     ST_string_t file;
     u32 n_errors;
     u32 no_struct_lit;
-    u32 no_bitor; // > 0 while parsing a capture list initializer: a bare '|' ends it
     ST_srcmap_t *srcs;
     u32 suppress_errors; // Issue fix: https://github.com/storth-lang/storthc/issues/40
     ST_decls_t nested_fns;

@@ -240,14 +240,6 @@ static ST_decl_t *ST_parse_method_decl(ST_parser_t *p, b8 is_pub);
 static b8 ST_parse_generic_list(ST_parser_t *p, ST_strings_t *out);
 static b8 ST_parse_fn_sig(ST_parser_t *p, ST_fn_sig_t *sig, b8 is_extern);
 
-static void ST_te_own_closure(ST_tyexpr_t *te) {
-    if (!te || te->kind != ST_TE_FN || te->fn_is_closure)
-        return;
-    if (te->fn_is_variadic || te->fn_is_noreturn || te->fn_rets.count > 1)
-        return;
-    te->fn_is_closure = 1;
-    te->fn_closure_ref = 0;
-}
 static void ST_collect_generic_te(ST_parser_t *p, ST_tyexpr_t *te, ST_strings_t *out);
 static void ST_witness_rewrite_self(ST_arena_t *a, ST_tyexpr_t *te, ST_tyexpr_t *self_te);
 
@@ -945,12 +937,9 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
 
         p->pos++;
         u32 save = p->no_struct_lit;
-        u32 save_bitor = p->no_bitor;
         p->no_struct_lit = 0;
-        p->no_bitor = 0;
-        ST_expr_t *e = ST_parse_expr(p);
+            ST_expr_t *e = ST_parse_expr(p);
         p->no_struct_lit = save;
-        p->no_bitor = save_bitor;
         if (!e)
             return NULL;
         if (!ST_expect_sym(p, ")"))
@@ -991,12 +980,9 @@ static ST_expr_t *ST_parse_postfix(ST_parser_t *p) {
             ST_expr_t *c = ST_expr_new(p->arena, ST_EX_CALL, e->line, e->col);
             c->call.callee = e;
             u32 save = p->no_struct_lit;
-            u32 save_bitor = p->no_bitor;
             p->no_struct_lit = 0;
-            p->no_bitor = 0;
             b8 ok = ST_parse_call_args(p, &c->call.args);
             p->no_struct_lit = save;
-            p->no_bitor = save_bitor;
             if (!ok)
                 return NULL;
             e = c;
@@ -1005,9 +991,7 @@ static ST_expr_t *ST_parse_postfix(ST_parser_t *p) {
             ST_expr_t *ix = ST_expr_new(p->arena, ST_EX_INDEX, t->line, t->col);
             ix->index.base = e;
             u32 save = p->no_struct_lit;
-            u32 save_bitor = p->no_bitor;
             p->no_struct_lit = 0;
-            p->no_bitor = 0;
             ST_expr_t *lo = NULL;
             if (!ST_at_symbol(p, ".."))
                 lo = ST_parse_expr(p);
@@ -1041,7 +1025,6 @@ static ST_expr_t *ST_parse_postfix(ST_parser_t *p) {
             }
             ix->index.index = lo;
             p->no_struct_lit = save;
-            p->no_bitor = save_bitor;
             if (!ST_expect_sym(p, "]"))
                 return NULL;
             e = ix;
@@ -1105,8 +1088,6 @@ static const char *ST_match_binop(ST_parser_t *p, u32 level) {
     for (u32 k = 0; ST_prec[level].ops[k]; k++) {
         const char *op = ST_prec[level].ops[k];
         b8 is_word = (op[0] >= 'a' && op[0] <= 'z');
-        if (p->no_bitor && !is_word && op[0] == '|' && !op[1])
-            continue; // the closing '|' of a capture list, not bitwise or
         if (is_word ? ST_tok_is_keyword(t, op) : ST_tok_is_symbol(t, op))
             return op[0] == 'o' && op[1] == 'r' ? "||" : is_word && op[0] == 'a' ? "&&" : op;
     }
@@ -1459,8 +1440,6 @@ static ST_stmt_t *ST_parse_decl_stmt(ST_parser_t *p, ST_token_t *name_tok) {
     s->decl.te = ST_parse_type(p);
     if (!s->decl.te)
         return NULL;
-    if (!p->in_comptime_scope)
-        ST_te_own_closure(s->decl.te);
     if (ST_at_symbol(p, ":")) {
         // 'x : T : expr;'
         p->pos++;
@@ -1904,8 +1883,6 @@ static b8 ST_parse_body_inner(ST_parser_t *p, ST_stmts_t *out, u32 block_id) {
              return 0;
         if (ST_tok_is_kw(ST_peek(p), ST_kfn) && !ST_tok_is_symbol(ST_peek2(p), "(")) {
 	    ST_token_t *start_tok = ST_peek(p);
-	    u32 hoist_at = p->nested_fns.count; // anything hoisted while parsing 'nd' goes after it
-	    u32 lambdas_before = p->next_lambda_id;
 	    ST_decl_t *nd = ST_parse_fn_decl(p, 0);
 	    if (!nd) {
 		ST_sync_stmt(p);
@@ -1914,34 +1891,10 @@ static b8 ST_parse_body_inner(ST_parser_t *p, ST_stmts_t *out, u32 block_id) {
 
 	    nd->file = start_tok && start_tok->file.len ? start_tok->file : p->file;
 	    nd->fn.decl_block_id = block_id;
-	    if (nd->fn.caps.count)
-	        p->next_lambda_id++; // behaves like a lambda: see the reordering below
 	    if (p->in_comptime_scope)
 	        nd->fn.sig.is_comptime = 1; // only ever callable from a #comptime scope
 	                                   // (see ST_lower_program's existing skip for it)
-	    // Insert 'nd' ahead of the lambdas written inside its body: a lambda that captures
-	    // is rewritten while its enclosing function is checked, so that must come first.
 	    ST_da_append_arena(p->arena, &p->nested_fns, nd);
-	    if (p->next_lambda_id != lambdas_before)
-	    for (u32 k = p->nested_fns.count - 1; k > hoist_at; k--) {
-	        ST_decl_t *tmp = p->nested_fns.items[k];
-	        p->nested_fns.items[k] = p->nested_fns.items[k - 1];
-	        p->nested_fns.items[k - 1] = tmp;
-	    }
-
-	    if (nd->fn.caps.count) {
-	        // 'fn f(..) |x| { .. }' is sugar for 'f := fn(..) |x| { .. };': 'f' is a local
-	        // holding the closure, not a function other code can name.
-	        nd->fn.is_lambda = 1;
-	        nd->fn.decl_block_id = block_id;
-	        ST_stmt_t *bind = ST_stmt_new(p->arena, ST_ST_DECL, start_tok->line, start_tok->col);
-	        bind->decl.name = nd->display_name.len ? nd->display_name : nd->name;
-	        bind->decl.init = ST_expr_new(p->arena, ST_EX_IDENT, start_tok->line, start_tok->col);
-	        bind->decl.init->name = nd->name;
-	        nd->display_name = (ST_string_t){0};
-	        ST_da_append_arena(p->arena, out, bind);
-	        continue;
-	    }
 
 	    // Leave a marker exactly where 'fn' was written so semantic analysis
 	    // can scope its visibility to this block instead of the whole
@@ -1972,100 +1925,17 @@ static ST_string_t ST_mangle_nested_fn(ST_arena_t *a, ST_string_t parent, ST_str
     return (ST_string_t){.data = buf, .len = total};
 }
 
-// '|x, &y|': variables of the enclosing function a lambda or nested fn uses. '&y' captures by
-// reference, so the body can modify the original.
-static b8 ST_parse_capture_list(ST_parser_t *p, ST_captures_t *out) {
-    ST_token_t *open = ST_peek(p);
-    p->pos++; // '|'
-    while (!ST_at_symbol(p, "|")) {
-        if (p->pos >= p->n_tokens) {
-            ST_perr(p, open->line, open->col, "the capture list is never closed with '|'");
-            return 0;
-        }
-        ST_capture_t c = {0};
-        if (ST_at_symbol(p, "&")) {
-            c.by_ref = 1;
-            p->pos++;
-        }
-        ST_token_t *nt = ST_peek(p);
-        c.line = nt ? nt->line : open->line;
-        c.col = nt ? nt->col : open->col;
-        c.name = ST_expect_ident(p, "a variable name in the capture list");
-        if (!c.name.len)
-            return 0;
-        // 'name: type = value', 'name := value' or 'name = value': a capture that is not an existing
-        // variable but a value written right here, copied into the closure like a by-value capture.
-        b8 has_ty = ST_at_symbol(p, ":");
-        if (has_ty || ST_at_symbol(p, ":=") || ST_at_symbol(p, "=")) {
-            if (c.by_ref) {
-                ST_perr(p, c.line, c.col,
-                        "'&" ST_sv_fmt "' can't be given a value\n"
-                        "a by reference capture points at an existing variable; drop the '&' "
-                        "to capture a value written here",
-                        ST_sv_args(c.name));
-                return 0;
-            }
-            p->pos++;
-            c.is_init = 1;
-            if (has_ty) {
-                c.te = ST_parse_type(p);
-                if (!c.te)
-                    return 0;
-                if (!ST_expect_sym(p, "="))
-                    return 0;
-            }
-            u32 save_bitor = p->no_bitor;
-            p->no_bitor = 1;
-            c.src = ST_parse_expr(p);
-            p->no_bitor = save_bitor;
-            if (!c.src)
-                return 0;
-            ST_forrange(0, out->count) {
-                if (ST_string_eq(out->items[i].name, c.name)) {
-                    ST_perr(p, c.line, c.col, "'" ST_sv_fmt "' is already in the capture list",
-                            ST_sv_args(c.name));
-                    return 0;
-                }
-            }
-            ST_da_append_arena(p->arena, out, c);
-            if (ST_at_symbol(p, ","))
-                p->pos++;
-            else if (!ST_at_symbol(p, "|")) {
-                ST_perr_here(p, "expected ',' or '|' in the capture list");
-                return 0;
-            }
-            continue;
-        }
-        ST_forrange(0, out->count) {
-            if (ST_string_eq(out->items[i].name, c.name)) {
-                ST_perr(p, c.line, c.col, "'" ST_sv_fmt "' is already in the capture list",
-                        ST_sv_args(c.name));
-                return 0;
-            }
-        }
-        c.src = ST_expr_new(p->arena, ST_EX_IDENT, c.line, c.col);
-        c.src->name = c.name;
-        ST_da_append_arena(p->arena, out, c);
-        if (ST_at_symbol(p, ","))
-            p->pos++;
-        else if (!ST_at_symbol(p, "|")) {
-            ST_perr_here(p, "expected ',' or '|' in the capture list");
-            return 0;
-        }
-    }
-    p->pos++; // closing '|'
-    if (!out->count) {
-        ST_perr(p, open->line, open->col,
-                "empty capture list\nlist the variables to capture, e.g. '|x, &y|', or drop the '| |'");
-        return 0;
-    }
-    return 1;
+static b8 ST_reject_capture_list(ST_parser_t *p) {
+    ST_token_t *t = ST_peek(p);
+    if (!ST_at_symbol(p, "|"))
+        return 1;
+    ST_perr(p, t->line, t->col,
+            "closures are not supported: a function can't capture variables\n"
+            "pass them as parameters, or keep them in a struct and pass a pointer to it");
+    return 0;
 }
 
 // Anonymous function: hoisted to a top-level fn; the expression becomes a reference to it.
-// A lambda with a capture list, 'fn(..) |x, &y| { .. }', is turned into a closure later by
-// semantic analysis (see ST_lambda_analyze), the first pass that knows the types of the
-// captured variables.
 static ST_expr_t *ST_parse_lambda(ST_parser_t *p) {
     ST_token_t *ft = ST_peek(p);
     p->pos++; // 'fn'
@@ -2120,7 +1990,7 @@ static ST_expr_t *ST_parse_lambda(ST_parser_t *p) {
         p->type_params.count = type_params_save;
         return NULL;
     }
-    if (ST_at_symbol(p, "|") && !ST_parse_capture_list(p, &d->fn.caps)) {
+    if (!ST_reject_capture_list(p)) {
         p->type_params.count = type_params_save;
         return NULL;
     }
@@ -2131,19 +2001,14 @@ static ST_expr_t *ST_parse_lambda(ST_parser_t *p) {
     if (p->in_comptime_scope)
         d->fn.sig.is_comptime = 1;
 
-    // Hoist before parsing the body (pre-order), so a lambda written inside this one is
-    // checked after it and can capture this lambda's own captured variables.
     ST_da_append_arena(p->arena, &p->nested_fns, d);
 
     u32 save_no_struct_lit = p->no_struct_lit;
-    u32 save_no_bitor = p->no_bitor;
     p->no_struct_lit = 0;
-    p->no_bitor = 0;
     ST_da_append_arena(p->arena, &p->fn_name_stack, d->name);
     b8 body_ok = ST_parse_body(p, &d->fn.body);
     p->fn_name_stack.count--;
     p->no_struct_lit = save_no_struct_lit;
-    p->no_bitor = save_no_bitor;
     p->type_params.count = type_params_save;
     if (!body_ok)
         return NULL;
@@ -2182,51 +2047,6 @@ static void ST_register_type_param(ST_parser_t *p, ST_fn_sig_t *sig) {
             have = 1;
     if (!have)
         ST_da_append_arena(p->arena, &sig->generics, pm->name);
-}
-
-// A parameter written 'f: fn(x: i32) -> i32' accepts a closure too: it is read as the borrowing closure type
-// 'closure&(x: i32) -> i32', which already takes a plain function, a lambda and any closure (captures by value
-// or by reference), and is called the same way. Left alone, because the closure type can't express them or
-// because the signature has to stay a thin function pointer:
-//  - generic signatures and '#comptime' functions (a trait method, witness or '$T' callback keeps its exact type),
-//    except a method of a plain 'impl Type { .. }' block whose callback only uses the type's own generics
-//  - methods inside a trait implementation, which must match the trait's declaration
-//  - variadic, noreturn and multi-value 'fn' types, and '::' constant parameters
-static void ST_fn_params_accept_closures(ST_parser_t *p, ST_decl_t *d, ST_strings_t *impl_generics) {
-    if (p->trait_impl_depth || p->in_comptime_scope || d->fn.sig.is_comptime)
-        return;
-    ST_forrange(0, d->fn.sig.params.count) {
-        ST_param_t *pm = &d->fn.sig.params.items[i];
-        ST_tyexpr_t *te = pm->te;
-        if (!te || te->kind != ST_TE_FN || te->fn_is_closure || pm->is_const || pm->is_pack)
-            continue;
-        if (te->fn_is_variadic || te->fn_is_noreturn || te->fn_rets.count > 1)
-            continue;
-        ST_strings_t found = {0};
-        ST_collect_generic_te(p, te, &found);
-        // A method in a plain 'impl Type { .. }' block may use the type's own generics ('f: fn(x: $T) -> $T'):
-        // they are fixed by the receiver, so the callback can still take a closure. Any other generic stays exact.
-        b8 only_impl_generics = impl_generics != NULL;
-        ST_forrange(0, found.count) {
-            b8 ok = 0;
-            if (impl_generics)
-                for (u32 g = 0; g < impl_generics->count; g++)
-                    if (ST_string_eq(found.items[i], impl_generics->items[g]))
-                        ok = 1;
-            if (!ok)
-                only_impl_generics = 0;
-        }
-        if (found.count && !only_impl_generics)
-            continue;
-        te->fn_is_closure = 1;
-        te->fn_closure_ref = 1;
-    }
-}
-
-static void ST_fn_rets_own_closures(ST_parser_t *p, ST_decl_t *d) {
-    if (p->trait_impl_depth || p->in_comptime_scope || d->fn.sig.is_comptime)
-        return;
-    ST_forrange(0, d->fn.sig.rets.count) ST_te_own_closure(d->fn.sig.rets.items[i]);
 }
 
 static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub) {
@@ -2294,26 +2114,15 @@ static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub) {
         ST_collect_generic_te(p, d->fn.sig.params.items[i].te, &d->fn.sig.generics);
     ST_forrange(0, d->fn.sig.rets.count)
         ST_collect_generic_te(p, d->fn.sig.rets.items[i], &d->fn.sig.generics);
-    ST_fn_params_accept_closures(p, d, NULL);
-    ST_fn_rets_own_closures(p, d);
     if (ST_at_symbol(p, ";")) {
         p->pos++;
         d->fn.is_prototype = 1;
         p->type_params.count = type_params_save;
         return d;
     }
-    if (ST_at_symbol(p, "|")) {
-        ST_token_t *bar = ST_peek(p);
-        if (!ST_parse_capture_list(p, &d->fn.caps)) {
-            p->type_params.count = type_params_save;
-            return NULL;
-        }
-        if (!p->fn_name_stack.count) {
-            ST_perr(p, bar->line, bar->col,
-                    "only a function written inside another function can have a capture list");
-            p->type_params.count = type_params_save;
-            return NULL;
-        }
+    if (!ST_reject_capture_list(p)) {
+        p->type_params.count = type_params_save;
+        return NULL;
     }
     if (!ST_expect_sym(p, "{"))
         return NULL;
@@ -2353,7 +2162,7 @@ static b8 ST_parse_generic_list(ST_parser_t *p, ST_strings_t *out) {
     return ST_expect_sym(p, ")");
 }
 
-static b8 ST_parse_struct_fields(ST_parser_t *p, ST_field_specs_t *out, b8 own_fn) {
+static b8 ST_parse_struct_fields(ST_parser_t *p, ST_field_specs_t *out) {
     while (!ST_at_symbol(p, "}") && p->pos < p->n_tokens) {
         if (ST_at_symbol(p, ";")) {
             p->pos++;
@@ -2376,8 +2185,6 @@ static b8 ST_parse_struct_fields(ST_parser_t *p, ST_field_specs_t *out, b8 own_f
             f.te = ST_parse_type(p);
             if (!f.te)
                 return 0;
-            if (own_fn)
-                ST_te_own_closure(f.te);
             if (!ST_expect_semi(p))
                 return 0;
         }
@@ -2444,9 +2251,7 @@ static ST_decl_t *ST_parse_struct_decl(ST_parser_t *p, ST_string_t name, u32 lin
     }
     if (!ST_expect_sym(p, "{"))
         return NULL;
-    b8 own_fn = d->struct_.packing == ST_PACK_DEFAULT && !d->struct_.is_union &&
-                !p->in_comptime_scope && !p->trait_impl_depth;
-    if (!ST_parse_struct_fields(p, &d->struct_.fields, own_fn))
+    if (!ST_parse_struct_fields(p, &d->struct_.fields))
         return NULL;
     if (!ST_expect_sym(p, "}"))
         return NULL;
@@ -2678,8 +2483,6 @@ static void ST_impl_finish(ST_parser_t *p, ST_program_t *out, ST_string_t file) 
             if (!present)
                 ST_da_append_arena(p->arena, &d->fn.sig.generics, generics.items[i]);
         }
-        ST_fn_params_accept_closures(p, d, &generics);
-        ST_fn_rets_own_closures(p, d);
         d->display_name = d->name;
         if (is_static) {
             ST_tyexpr_t *self_te = ST_tyexpr_new(p->arena, ST_TE_NAME, d->line, d->col);

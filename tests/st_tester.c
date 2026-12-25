@@ -137,6 +137,7 @@ typedef struct {
     char *name;
     char *expected_stdout;
     int expected_status;
+    int expected_build_fail;
     state_t state;
     char *comment;
 } row_t;
@@ -300,7 +301,7 @@ static void table_load(table_t *t, const char *path) {
     for (;;) {
         size_t row_start = j.i;
         char *name = NULL, *out = NULL, *comment = NULL;
-        int status = 0;
+        int status = 0, build_fail = 0;
         state_t state = STATE_ENABLED;
 
         jp_expect(&j, '{');
@@ -311,6 +312,7 @@ static void table_load(table_t *t, const char *path) {
                 if (!strcmp(key, "case")) free(name), name = jp_string(&j);
                 else if (!strcmp(key, "expected_stdout")) free(out), out = jp_string(&j);
                 else if (!strcmp(key, "expected_status")) status = (int)jp_int(&j);
+                else if (!strcmp(key, "expected_build_fail")) build_fail = (int)jp_int(&j);
                 else if (!strcmp(key, "comment")) free(comment), comment = jp_string(&j);
                 else if (!strcmp(key, "state")) {
                     char *s = jp_string(&j);
@@ -342,6 +344,7 @@ static void table_load(table_t *t, const char *path) {
             if (out) free(r->expected_stdout), r->expected_stdout = out;
             if (comment) free(r->comment), r->comment = comment;
             r->expected_status = status;
+            r->expected_build_fail = build_fail;
             r->state = state;
             free(name);
         }
@@ -387,6 +390,7 @@ static void table_save(table_t *t, const char *path) {
         json_str(&b, r->expected_stdout);
         buf_str(&b, ",\n        \"expected_status\": ");
         buf_str(&b, num);
+        if (r->expected_build_fail) buf_str(&b, ",\n        \"expected_build_fail\": 1");
         buf_str(&b, ",\n        \"state\": ");
         json_str(&b, r->state == STATE_ENABLED ? "Enabled" : "Disabled");
         buf_str(&b, ",\n        \"comment\": ");
@@ -474,8 +478,13 @@ static char *normalize(char *s, const cfg_t *c) {
     s = replace_all(s, c->dir, "<tests>"); // tests dir lives inside root: do it first
     s = replace_all(s, c->root, "<root>");
     buf_t b = {0};
+    static const char tmp_prefix[] = "/tmp/storthc_build_";
     for (const char *p = s; *p;) {
-        if (p[0] == '\x1b' && p[1] == '[') {
+        if (!strncmp(p, tmp_prefix, sizeof tmp_prefix - 1)) {
+            p += sizeof tmp_prefix - 1;
+            while (isdigit((unsigned char)*p)) p++;
+            buf_str(&b, "<tmp>");
+        } else if (p[0] == '\x1b' && p[1] == '[') {
             p += 2;
             while (*p && !(*p >= '@' && *p <= '~')) p++;
             if (*p) p++;
@@ -514,7 +523,7 @@ static void run_case(const cfg_t *c, const char *name, outcome_t *o) {
         buf_str(&b, a), buf_str(&b, e);
         free(a), free(e);
         o->build_log = normalize(b.p ? b.p : xstrdup(""), c);
-        o->stdout_text = xstrdup("");
+        o->stdout_text = xstrdup(o->build_log);
         o->stderr_text = xstrdup("");
     } else {
         // No stdbuf (its glibc LD_PRELOAD cannot load into a musl process): programs
@@ -620,8 +629,8 @@ static void print_job(const job_t *j) {
     printf("[%s%s%s] %s", col(RESULT[r].color), RESULT[r].tag, col(RESET), j->name);
     if (j->ran) print_ms(j->out.ms);
     if (r == RES_RECORDED)
-        printf("  %sstatus %d, %zu bytes of stdout%s", col(GREY), j->out.status, strlen(j->out.stdout_text),
-               col(RESET));
+        printf("  %sstatus %d, %zu bytes of %s%s", col(GREY), j->out.status, strlen(j->out.stdout_text),
+               j->out.kind == OUT_BUILD_FAIL ? "build error" : "stdout", col(RESET));
     printf("\n");
 
     if (r == RES_BUILD_FAIL) {
@@ -632,11 +641,13 @@ static void print_job(const job_t *j) {
     } else if (r == RES_NEVER_RECORDED) {
         printf("       %snever recorded%s, run with `-a record -c %s`\n", col(YELLOW), col(RESET), j->name);
     } else if (r == RES_MISMATCH) {
+        if (j->row->expected_build_fail && j->out.kind != OUT_BUILD_FAIL)
+            printf("       %sexpected a build failure%s, but it built\n", col(YELLOW), col(RESET));
         if (j->out.status != j->row->expected_status)
             printf("       %sstatus%s: expected %d, got %s%d%s\n", col(YELLOW), col(RESET),
                    j->row->expected_status, col(RED), j->out.status, col(RESET));
         if (strcmp(j->out.stdout_text, j->row->expected_stdout) != 0) {
-            printf("       %sstdout mismatch%s (expected %zu bytes, got %zu bytes):\n", col(YELLOW), col(RESET),
+            printf("       %soutput mismatch%s (expected %zu bytes, got %zu bytes):\n", col(YELLOW), col(RESET),
                    strlen(j->row->expected_stdout), strlen(j->out.stdout_text));
             print_diff(j->row->expected_stdout, j->out.stdout_text);
         }
@@ -661,11 +672,14 @@ static void do_job(const cfg_t *c, job_t *j) {
     run_case(c, j->name, &j->out);
     outcome_t *o = &j->out;
 
-    if (o->kind == OUT_BUILD_FAIL) j->result = RES_BUILD_FAIL;
-    else if (o->kind == OUT_BUILD_TIMEOUT || o->kind == OUT_RUN_TIMEOUT) j->result = RES_TIMEOUT;
+    int build_failed = o->kind == OUT_BUILD_FAIL;
+    if (o->kind == OUT_BUILD_TIMEOUT || o->kind == OUT_RUN_TIMEOUT) j->result = RES_TIMEOUT;
+    else if (build_failed && (o->status == 126 || o->status == 127)) j->result = RES_BUILD_FAIL;
     else if (j->record) j->result = RES_RECORDED;
-    else if (!j->row) j->result = RES_NEVER_RECORDED;
-    else if (o->status == j->row->expected_status && !strcmp(o->stdout_text, j->row->expected_stdout))
+    else if (!j->row) j->result = build_failed ? RES_BUILD_FAIL : RES_NEVER_RECORDED;
+    else if (build_failed && !j->row->expected_build_fail) j->result = RES_BUILD_FAIL;
+    else if (build_failed == j->row->expected_build_fail && o->status == j->row->expected_status &&
+             !strcmp(o->stdout_text, j->row->expected_stdout))
         j->result = RES_OK;
     else j->result = RES_MISMATCH;
 }
@@ -914,6 +928,7 @@ int main(int argc, char **argv) {
                 if (!r) r = table_add(&tt, j->name);
                 row_set_str(&r->expected_stdout, j->out.stdout_text);
                 r->expected_status = j->out.status;
+                r->expected_build_fail = j->out.kind == OUT_BUILD_FAIL;
                 row_set_str(&r->comment, "");
             } else if (j->result == RES_BUILD_FAIL && !r) {
                 r = table_add(&tt, j->name);

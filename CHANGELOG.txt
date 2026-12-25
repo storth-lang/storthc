@@ -1,3 +1,7 @@
+2026-12-25
+- `&` on a variable, field or element of function type now has type `**fn`, not `*fn`. It was accepted as `*fn` and
+  crashed when called, because it points at the slot holding the function and not at code. `&named_fn` is still `*fn`.
+  To pass a variable as `*fn`, use `cast(*fn(...) -> R) f`.
 2026-12-24
 - Fixed memory corruption when calling a function with a `name := ""` parameter, which made `Option.unwrap()` segfault.
 - Removed the dedicated `then`, `pub` and `#as` diagnostics. `pub` is no longer a keyword and `#as` is no longer parsed
