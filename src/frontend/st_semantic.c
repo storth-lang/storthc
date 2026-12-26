@@ -1149,7 +1149,8 @@ static ST_ty_t *ST_type_trait_impl(ST_sema_t *se, ST_expr_t *e) {
             ST_string_eq_cstr(s->assign.op, "=")) {
             ST_string_t field = s->assign.lhs->field.name;
 
-            i32 idx = ST_trait_method_index(trait, field);
+            ST_ty_t *vt = ST_type_expr(se, s->assign.rhs);
+            i32 idx = ST_trait_method_index_for(trait, witness_ty, field, vt);
             if (idx < 0) {
                 ST_diag_error(&se->diag, s->line, s->col,
                               "'" ST_sv_fmt "' is not a method of trait '" ST_sv_fmt "'",
@@ -1158,7 +1159,6 @@ static ST_ty_t *ST_type_trait_impl(ST_sema_t *se, ST_expr_t *e) {
             }
             ST_ty_t *field_ty =
                 (u32)idx < witness_ty->fields.count ? witness_ty->fields.items[idx].ty : NULL;
-            ST_ty_t *vt = ST_type_expr(se, s->assign.rhs);
             if (vt && field_ty && !ST_ty_coerces(se, vt, field_ty))
                 ST_diag_error(&se->diag, s->line, s->col,
                               "'" ST_sv_fmt "' expects '%s', got '%s'",
@@ -3362,7 +3362,7 @@ static b8 ST_type_call_try_overload(ST_sema_t *se, ST_expr_t *e, ST_expr_t *call
         arg_tys[k] = ST_type_expr(se, e->call.args.items[k].value);
 
     ST_sym_t *best = NULL;
-    u32 best_cost = 0;
+    u32 best_cost = 0, best_defaults = 0;
     b8 ambiguous = 0;
     for (u32 k = 0; k < ovl->count; k++) {
         ST_sym_t *cand = ovl->items[k];
@@ -3373,10 +3373,15 @@ static b8 ST_type_call_try_overload(ST_sema_t *se, ST_expr_t *e, ST_expr_t *call
         if (!cand->t)
             continue;
         u32 n_params = cand->t->params.count;
-        if (n_args != n_params && !cand->t->is_variadic && !cand->t->has_any_pack)
+        b8 open_ended = cand->t->is_variadic || cand->t->has_any_pack;
+        ST_fn_sig_t *csig = &cand->decl->fn.sig;
+        u32 n_required = n_params;
+        while (!open_ended && n_required && n_required <= csig->params.count &&
+               csig->params.items[n_required - 1].def)
+            n_required--;
+        if (open_ended ? n_args < n_params : n_args < n_required || n_args > n_params)
             continue;
-        if (n_args < n_params && !cand->t->is_variadic && !cand->t->has_any_pack)
-            continue;
+        u32 defaults = open_ended ? 0 : n_params - n_args;
         b8 ok = 1;
         u32 cost = 0;
         for (u32 p = 0; p < n_args && p < n_params; p++) {
@@ -3390,11 +3395,12 @@ static b8 ST_type_call_try_overload(ST_sema_t *se, ST_expr_t *e, ST_expr_t *call
         }
         if (!ok)
             continue;
-        if (!best || cost < best_cost) {
+        if (!best || cost < best_cost || (cost == best_cost && defaults < best_defaults)) {
             best = cand;
             best_cost = cost;
+            best_defaults = defaults;
             ambiguous = 0;
-        } else if (cost == best_cost) {
+        } else if (cost == best_cost && defaults == best_defaults) {
             ambiguous = 1;
         }
     }
@@ -4211,7 +4217,191 @@ static void ST_try_enum_name_call(ST_sema_t *se, ST_expr_t *e) {
         callee->name = h->name;
 }
 
+static b8 ST_witness_field_matches(ST_string_t field, ST_string_t name) {
+    if (ST_string_eq(field, name))
+        return 1;
+    return field.len > name.len + 4 && memcmp(field.data, name.data, name.len) == 0 &&
+        memcmp(field.data + name.len, "$ovl", 4) == 0;
+}
+
+static ST_fn_sig_t *ST_witness_method_sig(ST_ty_t *wty, ST_string_t field) {
+    if (!wty->trait_decl)
+        return NULL;
+    for (u32 i = 0; i < wty->fields.count && i < wty->trait_decl->trait_.methods.count; i++)
+        if (ST_string_eq(wty->fields.items[i].name, field))
+            return &wty->trait_decl->trait_.methods.items[i].sig;
+    return NULL;
+}
+
+static b8 ST_select_witness_overload(ST_sema_t *se, ST_expr_t *e, ST_expr_t *callee,
+                                     ST_ty_t *wty) {
+    ST_string_t name = callee->field.name;
+    u32 n_named = 0;
+    for (u32 i = 0; i < wty->fields.count; i++)
+        if (ST_witness_field_matches(wty->fields.items[i].name, name) &&
+            wty->fields.items[i].ty && wty->fields.items[i].ty->kind == ST_TY_FN)
+            n_named++;
+    if (n_named < 2)
+        return 1;
+
+    b8 has_self = 0;
+    for (u32 i = 0; i < wty->fields.count; i++)
+        if (ST_string_eq_cstr(wty->fields.items[i].name, "self"))
+            has_self = 1;
+
+    u32 n_args = e->call.args.count;
+    ST_ty_t **arg_tys = ST_arena_push_zeroed(se->arena, sizeof(*arg_tys) * (n_args ? n_args : 1));
+    for (u32 i = 0; i < n_args; i++) {
+        ST_expr_t *av = e->call.args.items[i].value;
+        if (ST_dot_field(av) || ST_is_infer_ctor(av) ||
+            (av->kind == ST_EX_STRUCT_LIT && av->struct_lit.is_bracket_lit))
+            continue;
+        arg_tys[i] = ST_type_expr(se, av);
+    }
+    b8 explicit_self = n_args > 0 && e->call.args.items[0].value->kind == ST_EX_FIELD &&
+        ST_string_eq_cstr(e->call.args.items[0].value->field.name, "self");
+
+    ST_string_t best = {0};
+    ST_string_t shaped = {0};
+    u32 best_cost = 0, best_defaults = 0, n_shaped = 0;
+    b8 ambiguous = 0;
+
+    for (u32 fi = 0; fi < wty->fields.count; fi++) {
+        ST_string_t fname = wty->fields.items[fi].name;
+        ST_ty_t *ft = wty->fields.items[fi].ty;
+        if (!ST_witness_field_matches(fname, name) || !ft || ft->kind != ST_TY_FN)
+            continue;
+
+        b8 has_pack = ft->has_any_pack && ft->params.count > 0;
+        u32 needed = ft->params.count - (has_pack ? 1 : 0);
+        ST_fn_sig_t *msig = ST_witness_method_sig(wty, fname);
+
+        u32 off = 0, defaults = 0;
+        if (has_self && !explicit_self &&
+            (needed >= n_args + 1 || (has_pack && n_args + 1 >= needed))) {
+            off = 1;
+            for (u32 p = n_args + 1; p < needed; p++) {
+                if (!msig || msig->params.count != ft->params.count || !msig->params.items[p].def) {
+                    off = 0;
+                    defaults = 0;
+                    break;
+                }
+                defaults++;
+            }
+        }
+
+        u32 total = n_args + off + defaults;
+        b8 open_ended = has_pack || ft->is_variadic;
+        if (open_ended ? total < needed : total != needed)
+            continue;
+
+        n_shaped++;
+        shaped = fname;
+
+        u32 cost = has_pack ? 1 : 0;
+        b8 ok = 1;
+        for (u32 i = 0; i < n_args && i + off < needed; i++) {
+            ST_ty_t *pt = ft->params.items[i + off];
+            if (!arg_tys[i] || !pt)
+                continue;
+            if (!ST_ty_arg_coerces(se, arg_tys[i], pt)) {
+                ok = 0;
+                break;
+            }
+            cost += ST_arg_conv_cost_expr(se, e->call.args.items[i].value, arg_tys[i], pt);
+        }
+        if (!ok)
+            continue;
+
+        if (!best.len || cost < best_cost || (cost == best_cost && defaults < best_defaults)) {
+            best = fname;
+            best_cost = cost;
+            best_defaults = defaults;
+            ambiguous = 0;
+        } else if (cost == best_cost && defaults == best_defaults) {
+            ambiguous = 1;
+        }
+    }
+
+    if (ambiguous) {
+        ST_diag_error(&se->diag, callee->line, callee->col,
+                      "call to '" ST_sv_fmt "' is ambiguous between multiple overloads",
+                      ST_sv_args(name));
+        return 0;
+    }
+    if (best.len) {
+        callee->field.name = best;
+        return 1;
+    }
+    if (n_shaped == 1) {
+        callee->field.name = shaped;
+        return 1;
+    }
+    ST_diag_error(&se->diag, callee->line, callee->col,
+                  "no overload of '" ST_sv_fmt "' matches these arguments", ST_sv_args(name));
+    return 0;
+}
+
+static b8 ST_try_sibling_call(ST_sema_t *se, ST_expr_t *e) {
+    ST_decl_t *cur = se->cur_fn_decl;
+    ST_expr_t *callee = e->call.callee;
+    if (!cur || cur->kind != ST_DE_FN || !cur->fn.impl_body || !cur->fn.sig.params.count ||
+        !ST_string_eq_cstr(cur->fn.sig.params.items[0].name, "self"))
+        return 0;
+    if (!callee || callee->kind != ST_EX_FIELD || !callee->field.base ||
+        callee->field.base->kind != ST_EX_IDENT ||
+        !ST_string_eq_cstr(callee->field.base->name, "self"))
+        return 0;
+    ST_string_t mname = callee->field.name;
+
+    ST_decl_t *sibling = NULL;
+    for (u32 i = 0; i < cur->fn.impl_body->count && !sibling; i++) {
+        ST_stmt_t *s = cur->fn.impl_body->items[i];
+        if (s->kind != ST_ST_NESTED_FN || !s->nested_fn || s->nested_fn->kind != ST_DE_FN)
+            continue;
+        ST_decl_t *nd = s->nested_fn;
+        if (ST_string_eq(ST_decl_display_name(nd), mname) && nd->fn.sig.params.count &&
+            ST_string_eq_cstr(nd->fn.sig.params.items[0].name, "self"))
+            sibling = nd;
+    }
+    if (!sibling)
+        return 0;
+
+    ST_expr_t *base = callee->field.base;
+    ST_ty_t *bt = ST_type_expr(se, base);
+    if (!bt)
+        return 0;
+    ST_ty_t *st = bt->kind == ST_TY_PTR ? bt->inner : bt;
+    if (st && st->decl && (st->kind == ST_TY_STRUCT || st->kind == ST_TY_TAG_UNION)) {
+        ST_complete_ty(se, st);
+        ST_forrange(0, st->fields.count)
+            if (ST_string_eq(st->fields.items[i].name, mname))
+                return 0;
+        ST_inst_info_t *info = ST_inst_info_find(se, st);
+        ST_string_t tname = info ? info->tmpl->name : st->decl->name;
+        u32 total = tname.len + 2 + mname.len;
+        u8 *buf = ST_arena_push(se->arena, total);
+        memcpy(buf, tname.data, tname.len);
+        buf[tname.len] = '_';
+        buf[tname.len + 1] = '_';
+        memcpy(buf + tname.len + 2, mname.data, mname.len);
+        ST_string_t method = {.data = buf, .len = total};
+        if (ST_sym_find_in(&se->globals, method) || ST_sym_find_in(&se->templates, method))
+            return 0;
+    }
+
+    callee->kind = ST_EX_IDENT;
+    callee->name = sibling->name;
+    ST_arg_t first = {.value = base};
+    ST_da_append_arena(se->arena, &e->call.args, first);
+    for (u32 k = e->call.args.count - 1; k > 0; k--)
+        e->call.args.items[k] = e->call.args.items[k - 1];
+    e->call.args.items[0] = first;
+    return 1;
+}
+
 static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
+    ST_try_sibling_call(se, e);
     {
         // 'x.f(args)' on a value with no member 'f': a free function 'f(x, args)'. A bare name
         // as the receiver must be a variable (otherwise it is a module or a type).
@@ -4225,6 +4415,10 @@ static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
                        us->kind != ST_SYM_FN;
             } else if (ub->kind == ST_EX_FIELD) {
                 safe = 0; // could be a module-qualified name, leave it to the existing paths
+            } else if (ub->kind == ST_EX_CALL && ub->call.callee &&
+                       ub->call.callee->kind == ST_EX_IDENT) {
+                ST_sym_t *ts = ST_sym_find(se, ub->call.callee->name);
+                safe = !(ts && ts->kind == ST_SYM_TYPE && ts->decl && ts->decl->kind == ST_DE_TRAIT);
             }
             if (safe)
                 ST_try_ufcs_call(se, e);
@@ -4324,41 +4518,9 @@ static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
     } else if (callee) {
         if (callee->kind == ST_EX_FIELD && callee->field.base) {
             ST_ty_t *base_ty = ST_type_expr(se, callee->field.base);
-            if (base_ty && base_ty->is_trait_witness) {
-                ST_string_t base_name = callee->field.name;
-                for (u32 fi = 0; fi < base_ty->fields.count; fi++) {
-                    ST_string_t fname = base_ty->fields.items[fi].name;
-                    b8 is_candidate =
-                        (fname.len == base_name.len &&
-                         memcmp(fname.data, base_name.data, base_name.len) == 0) ||
-                        (fname.len > base_name.len + 4 &&
-                         memcmp(fname.data, base_name.data, base_name.len) == 0 &&
-                         memcmp(fname.data + base_name.len, "$ovl", 4) == 0);
-                    if (!is_candidate)
-                        continue;
-                    ST_ty_t *cand_ty = base_ty->fields.items[fi].ty;
-                    if (!cand_ty || cand_ty->kind != ST_TY_FN)
-                        continue;
-                    u32 pc = cand_ty->params.count;
-                    if (pc != e->call.args.count && pc != e->call.args.count + 1)
-                        continue;
-                    u32 arg_off = (pc == e->call.args.count + 1) ? 1 : 0;
-                    b8 matches = 1;
-                    for (u32 ai = 0; ai < e->call.args.count; ai++) {
-                        ST_ty_t *at = ST_type_expr(se, e->call.args.items[ai].value);
-                        ST_ty_t *pt =
-                            (ai + arg_off) < pc ? cand_ty->params.items[ai + arg_off] : NULL;
-                        if (at && pt && !ST_ty_arg_coerces(se, at, pt)) {
-                            matches = 0;
-                            break;
-                        }
-                    }
-                    if (matches) {
-                        callee->field.name = fname;
-                        break;
-                    }
-                }
-            }
+            if (base_ty && base_ty->is_trait_witness &&
+                !ST_select_witness_overload(se, e, callee, base_ty))
+                return NULL;
         }
         fnty = ST_type_expr(se, callee);
         if (fnty && fnty->kind == ST_TY_PTR && fnty->inner && fnty->inner->kind == ST_TY_FN)
@@ -4375,22 +4537,7 @@ static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
                         break;
                     }
 
-                // Recover the trait's own declared signature for this method (via the
-                // witness's back-pointer) so we can see which trailing params, beyond
-                // the injected 'self', still have default values to fall back on.
-                ST_fn_sig_t *msig = NULL;
-                if (base_ty->trait_decl) {
-                    ST_string_t mname = callee->field.name;
-                    for (u32 ci = 0; ci < mname.len; ci++) {
-                        if (mname.data[ci] == '$') { // strip a 'name$ovlN' overload suffix
-                            mname.len = ci;
-                            break;
-                        }
-                    }
-                    i32 midx = ST_trait_method_index(base_ty->trait_decl, mname);
-                    if (midx >= 0)
-                        msig = &base_ty->trait_decl->trait_.methods.items[midx].sig;
-                }
+                ST_fn_sig_t *msig = ST_witness_method_sig(base_ty, callee->field.name);
 
                 u32 supplied = e->call.args.count;
                 b8 has_pack = fnty->has_any_pack && fnty->params.count > 0;
@@ -8526,6 +8673,7 @@ static void ST_sema_collect(ST_sema_t *se, ST_program_t *prog) {
                 ST_sym_t *sym =
                     ST_sym_new(se, ST_decl_sym_kind(d), d->name, d, NULL, d->line, d->col);
                 d->sema_sym = sym;
+                ST_sym_insert(se, tbl, sym);
                 ST_overload_register(se, source_name, sym);
                 ST_diag_restore_file(se, save_diag_file, save_diag_src);
                 continue;

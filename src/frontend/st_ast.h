@@ -469,6 +469,7 @@ struct ST_decl_t {
         struct {
             ST_fn_sig_t sig;
             ST_stmts_t body;
+            ST_stmts_t *impl_body;
             b8 is_prototype;
             b8 had_pack;         // true if this decl came from a '$T...' pack instantiation
             ST_string_t pack_name; // the pack param's original declared name, e.g. 'args'

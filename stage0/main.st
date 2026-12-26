@@ -1,6 +1,6 @@
 fn main(args: []string) -> i32 {
     if args.len <= 1 {
-        println("<{}> Please provide a file", args[0]);
+        // println("<{}> Please provide a file", args[0]);
         return 1;
     }
     path :: args[1];

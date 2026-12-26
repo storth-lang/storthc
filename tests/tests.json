@@ -383,5 +383,12 @@
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
+    },
+    {
+        "case": "55-witness-overload",
+        "expected_stdout": "3010 2010 3010\n2 9\n3 10 4\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
     }
 ]

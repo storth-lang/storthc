@@ -871,6 +871,8 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
                 if (!body_ok)
                     return NULL;
                 if (gargs.count) {
+                    ST_stmts_t *siblings = ST_arena_push(p->arena, sizeof(*siblings));
+                    *siblings = ti->trait_impl.body;
                     ST_forrange(0, ti->trait_impl.body.count) {
                         ST_stmt_t *bs = ti->trait_impl.body.items[i];
                         if (bs->kind != ST_ST_NESTED_FN || !bs->nested_fn ||
@@ -878,6 +880,7 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
                             continue;
                         ST_decl_t *nd = bs->nested_fn;
                         nd->fn.self_te = gargs.items[0];
+                        nd->fn.impl_body = siblings;
                         ST_forrange(0, nd->fn.sig.params.count)
                             ST_witness_rewrite_self(p->arena, nd->fn.sig.params.items[i].te,
                                                     gargs.items[0]);

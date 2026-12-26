@@ -8,10 +8,33 @@ Firstly there are three types of arrays to learn about in storth.
     [..] -> And this is a dynamic array an array that grows in size
             with distinct three fields.
 
-Arrays are first class so they hold a pointer and a len field built in.
+Things to note is that there is a notion of allocators so where every you
+see an allocator.some_func() just be aware of the fact that the it is
+using the current allocator context in ideal world scenario what you what
+is to make the array functions, them selves accept custom allocator and use
+the default one until specified to change it.
+
+@Primitive Explanation:
+
+[] | [N] -> Is an array that have 2 fields len, ptr.
+[..] -> It is a an array with three fields items, count, capacity.
+
+Things to know:
+    - You can pass a dynamic array to a function that accept a slice it will be implcity
+      converted for you into a slice.
+      @example: fn foo(x: []$T) {}
+                b : [..]u32;
+                foo(b); // This is valid!!
+
+@func: fn array_reserve(arr: *[..]$T, size := 256, elem := sizeof($T));
+@note: This will reserve a set capacity of the array that is specified by
+       default just 256 bytes * sizeof the type
+@example: x : [..]i32;
+          array_reserve(&x); // This will reserve 256 * sizeof(i32)
+
 */
 
-fn array_reserve(arr: *[..]$T, size := 256, elem := sizeof($T)) -> void {
+fn array_reserve(arr: *[..]$T, size := 256, elem := sizeof($T)) {
     if arr.capacity == 0 {
         arr.capacity = cast(i64) (size * elem);
     } else {
@@ -66,27 +89,6 @@ fn array_reset(arr: *[..]$T) {
     arr.capacity = 0;
 }
 
-fn slice(array: []$T, start: i32, end: i32) -> []$T {
-    result : []$T;
-    if start < 0 || start > end || cast(i64) end > array.len { return result; }
-
-    len := end - start;
-    bytes := cast(u32) sizeof(array[0]) * cast(u32) len;
-    result.ptr = cast(*type_of(result[0]))allocator.allocate(bytes).unwrap();
-    if result.ptr == null { return result; }
-
-    allocator.copy(result.ptr, array.ptr + start, bytes);
-    result.len = cast(i64) len;
-    return result;
-}
-
-fn slice(array: *[]$T, start: i32, end: i32) -> void {
-    if start < 0 || start > end || array.ptr == null { return; }
-    if cast(i64) end > array.len { return; }
-    array.ptr = array.ptr + start;
-    array.len = cast(i64) (end - start);
-}
-
 fn shift(array: *[]$T) -> void {
     if array.len <= 0 { return; }
     slice(array, 1, cast(i32) array.len);
@@ -115,26 +117,6 @@ fn array_insert(arr: *[..]$T, index: i32, value: $T) {
     }
     arr.items[index] = value;
     arr.count += 1;
-}
-
-fn product(arr: [..]$T) -> $T {
-    r : $T = 1;
-    i : i64 = 0;
-    while i < arr.count {
-        r = r * arr.items[i];
-        i += 1;
-    }
-    return r;
-}
-
-fn sum(arr: [..]$T) -> $T {
-    r : $T = 0;
-    i : i64 = 0;
-    while i < arr.count {
-        r = r + arr.items[i];
-        i += 1;
-    }
-    return r;
 }
 
 fn array_contains(array: []$T, c: $T) -> bool {

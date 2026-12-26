@@ -39,8 +39,23 @@ ST_string_t ST_trim_by_delim(ST_string_t *sv, char delim) {
     return new_sv;
 }
 
+static const ST_overlays_t *ST_overlays;
+
+void ST_set_overlays(const ST_overlays_t *overlays) {
+    ST_overlays = overlays;
+}
+
 b8 ST_read_entire_file(ST_arena_t *arena, ST_string_t *sv, const char *path) {
     ST_assert(path != NULL);
+    for (u32 i = 0; ST_overlays && i < ST_overlays->count; i++) {
+        const ST_overlay_t *o = &ST_overlays->items[i];
+        if (!ST_string_eq(o->path, ST_cstr_to_str((char *)path)))
+            continue;
+        sv->data = ST_arena_push_zeroed(arena, (u64)o->text.len + 1);
+        memcpy(sv->data, o->text.data, o->text.len);
+        sv->len = o->text.len;
+        return 1;
+    }
     FILE *f = fopen(path, "rb");
     if (!f)
         return 0;

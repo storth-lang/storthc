@@ -100,6 +100,11 @@ original string and modifying it.
     foo := split(&world, '-');
 
 // TASK(20261208-160535): Document string builder.
+
+@func: fn as_chars(s: string) -> []char;
+@note: This will convert a string into an array of bytes with out any copy.
+@example:
+    buffer := as_chars("Hello world");
 */
 
 fn to_string(arr: []char) -> string {
@@ -180,12 +185,29 @@ fn to_lower(str: string) -> string {
     return lower.to_string();
 }
 
+fn to_upper(str: string) -> string {
+    upper: String_Builder;
+    for c: str {
+        if c >= 'a' and c <= 'z' {
+            bytes := cast(i64)c + (cast(i64)'A' - cast(i64)'a');
+            upper.append(cast(char)bytes);
+        } else  {
+            upper.append(c);
+        }
+    }
+    return upper.to_string();
+}
+
 fn ends_with(s: string, suffix: string) -> bool {
     sl := cast(i64)s.len;
     xl := cast(i64)suffix.len;
     if xl > sl { return false; }
     start := sl - xl;
     return s[start..sl] == suffix;
+}
+
+fn as_bytes(m: string) -> []char {
+    return m.ptr[..m.len];
 }
 
 #load "String_Builder.st";

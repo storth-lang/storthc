@@ -25,6 +25,7 @@
 #include "backend/st_wasm.h"
 #include "frontend/st_lexer.h"
 #include "frontend/st_load.h"
+#include "frontend/st_lsp.h"
 #include "frontend/st_module.h"
 #include "frontend/st_parser.h"
 #include "frontend/st_semantic.h"
@@ -995,7 +996,11 @@ int main(int argc, char **argv) {
     char *linker_run = NULL;
     cli_create_flag_string(run, "linker", linker_desc, &linker_run);
 
+    command_t *lsp = cli_command(root, "lsp", "Run the language server over stdin/stdout");
+    cli_create_flag_strings(lsp, "import_dir", import_dir_desc, &import_dirs);
+
     command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
+
 #ifdef ST_BIND_GENERATOR
     char *src_bind  = NULL;
     char *out_bind  = NULL;
@@ -1027,7 +1032,9 @@ int main(int argc, char **argv) {
     if (active == version) {
         st_print_version();
         ok = 1;
-    } else if (active == dump_tokens)
+    } else if (active == lsp)
+        ok = ST_lsp_run(arena, st_convert_strings(arena, &import_dirs)) == 0;
+    else if (active == dump_tokens)
         ok = st_compile(arena, src_tokens, ST_STAGE_TOKENS, NULL, NULL, NULL, NULL, 0, 0);
     else if (active == dump_ast)
         ok = st_compile(arena, src_ast, ST_STAGE_AST, NULL, NULL, NULL, NULL, 0, 0);

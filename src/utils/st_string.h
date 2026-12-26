@@ -22,6 +22,18 @@ typedef struct {
     u32 count, capacity;
 } ST_sb_t;
 
+typedef struct {
+    ST_string_t path;
+    ST_string_t text;
+} ST_overlay_t;
+
+typedef struct {
+    ST_overlay_t *items;
+    u32 count, capacity;
+} ST_overlays_t;
+
+void ST_set_overlays(const ST_overlays_t *overlays);
+
 ST_string_t ST_cstr_to_str(char *s);
 char *ST_cstr_from_str(ST_string_t *sv);
 

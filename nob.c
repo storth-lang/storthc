@@ -15,7 +15,7 @@
 
 #define STORTHC_VERSION_MAJOR 0
 #define STORTHC_VERSION_MINOR 2
-#define STORTHC_VERSION_PATCH 5
+#define STORTHC_VERSION_PATCH 6
 
 #define PREFIX(usr) temp_sprintf("%s/%s", (usr), ".local")
 #define INSTALL_DIR "bin"
@@ -462,6 +462,7 @@ build:
     if (!add_to_build("frontend/st_ast.c", "st_ast")) goto err;
     if (!add_to_build("frontend/st_lexer.c", "st_lexer")) goto err;
     if (!add_to_build("frontend/st_load.c", "st_load")) goto err;
+    if (!add_to_build("frontend/st_lsp.c", "st_lsp")) goto err;
     if (!add_to_build("frontend/st_module.c", "st_module")) goto err;
     if (!add_to_build("frontend/st_parser.c", "st_parser")) goto err;
     if (!add_to_build("frontend/st_semantic.c", "st_semantic")) goto err;

@@ -32,6 +32,7 @@ impl Option {
         }
     }
 
+
     fn map(self: Self, func: fn(x: $T) -> $T, loc := #caller_location) -> $T {
         if self {
             case Some(v) { return fun(v); }
@@ -67,15 +68,6 @@ impl Result {
         }
     }
 
-    fn unwrap(self: Self, msg := "Got error {}", loc := #caller_location) -> $O {
-        if self {
-            case Ok(v) { return v; }
-            case Err(e) {
-                panic(msg, loc, e);
-            }
-        }
-    }
-
     fn ok(self: Self, loc := #caller_location) -> $O {
         if self {
             case Ok(v) { return v; }
@@ -90,6 +82,20 @@ impl Result {
             case Ok(v) { return v; }
             case Err(_) { return val; }
         }
+    }
+
+    fn unwrap(self: Self, msg := "Got error {}", loc := #caller_location) -> $O {
+        if self {
+            case Ok(v) { return v; }
+            case Err(e) {
+                if cast(i32)e == -1 {
+                    panic(msg, loc, map_errno_value(*__errno_location()));
+                } else {
+                    panic(msg, loc, e);
+                }
+            }
+        }
+        return cast($O)null;
     }
 
     fn map(self: Self, func: fn(x: $O) -> $O, loc := #caller_location) -> $O {

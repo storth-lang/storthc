@@ -93,19 +93,21 @@ enum Sym {
 }
 
 fn is_terminal(s: Sym) -> bool {
-    return s == Sym.Num || s == Sym.Plus || s == Sym.Star || s == Sym.Open || s == Sym.Close || s == Sym.Bad;
+    return s == .Num || s == .Plus || s == .Star || s == .Open || s == .Close || s == .Bad;
 }
 
 fn spelling(s: Sym) -> string {
-    if s == Sym.Plus { return "+"; }
-    if s == Sym.Star { return "*"; }
-    if s == Sym.Open { return "("; }
-    if s == Sym.Close { return ")"; }
-    if s == Sym.Num { return "num"; }
-    if s == Sym.Expr { return "E"; }
-    if s == Sym.Term { return "T"; }
-    if s == Sym.Factor { return "F"; }
-    if s == Sym.Goal { return "S"; }
+    if s {
+        case .Plus { return "+"; }
+        case .Star { return "*"; }
+        case .Open { return "("; }
+        case .Close { return ")"; }
+        case .Num { return "num"; }
+        case .Expr { return "E"; }
+        case .Term { return "T"; }
+        case .Factor { return "F"; }
+        case .Goal { return "S"; }
+    }
     return "?";
 }
 
