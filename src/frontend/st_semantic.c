@@ -904,13 +904,6 @@ static ST_ty_t *ST_instantiate_trait_witness(ST_sema_t *se, ST_decl_t *trait, ST
     return t;
 }
 
-static i32 ST_trait_method_index(ST_decl_t *trait, ST_string_t name) {
-    for (u32 i = 0; i < trait->trait_.methods.count; i++)
-        if (ST_string_eq(trait->trait_.methods.items[i].name, name))
-            return (i32)i;
-    return -1;
-}
-
 static i32 ST_trait_method_index_for(ST_decl_t *trait, ST_ty_t *witness_ty, ST_string_t name,
                                      ST_ty_t *cand_ty) {
     i32 first = -1;
@@ -7934,7 +7927,7 @@ static b8 ST_try_expand_for(ST_sema_t *se, ST_stmt_t *s, ST_ty_t *tt) {
         b8 all_bound = 1;
         ST_forrange(0, cand->fn.sig.generics.count) {
             ST_string_t g = cand->fn.sig.generics.items[i];
-            if (ST_string_eq_cstr(g, "#body"))
+            if (ST_string_eq_cstr(g, ST_directive_names[ST_dbody]))
                 continue;
             ST_ht_generic_t k = {.tag = g.data, .size = g.len};
             if (!ST_ht_get(&b, k).tag)
@@ -9613,16 +9606,16 @@ static ST_field_spec_t ST_type_info_wrapped_field(ST_arena_t *a, const char *fna
 //   }
 static void ST_sema_synth_type_info(ST_sema_t *se) {
     ST_decl_t *mi = ST_decl_new(se->arena, ST_DE_STRUCT, 0, 0);
-    mi->name = ST_cstr_to_str("Member_Info");
+    mi->name = ST_cstr_to_str(ST_NAME_MEMBER_INFO);
     mi->is_pub = 1;
     ST_da_append_arena(se->arena, &mi->struct_.fields, ST_type_info_field(se->arena, "name", "string"));
     ST_da_append_arena(se->arena, &mi->struct_.fields,
-                       ST_type_info_wrapped_field(se->arena, "info", "Type_Info", ST_TE_PTR));
+                       ST_type_info_wrapped_field(se->arena, "info", ST_NAME_TYPE_INFO, ST_TE_PTR));
     ST_da_append_arena(se->arena, &mi->struct_.fields, ST_type_info_field(se->arena, "offset", "i64"));
     ST_da_append_arena(se->arena, &mi->struct_.fields, ST_type_info_field(se->arena, "value", "i64"));
 
     ST_decl_t *d = ST_decl_new(se->arena, ST_DE_STRUCT, 0, 0);
-    d->name = ST_cstr_to_str("Type_Info");
+    d->name = ST_cstr_to_str(ST_NAME_TYPE_INFO);
     d->is_pub = 1;
     ST_da_append_arena(se->arena, &d->struct_.fields, ST_type_info_field(se->arena, "kind", "u8"));
     ST_da_append_arena(se->arena, &d->struct_.fields, ST_type_info_field(se->arena, "is_signed", "u8"));
@@ -9631,10 +9624,10 @@ static void ST_sema_synth_type_info(ST_sema_t *se) {
     ST_da_append_arena(se->arena, &d->struct_.fields, ST_type_info_field(se->arena, "size", "u32"));
     ST_da_append_arena(se->arena, &d->struct_.fields, ST_type_info_field(se->arena, "align", "u32"));
     ST_da_append_arena(se->arena, &d->struct_.fields,
-                       ST_type_info_wrapped_field(se->arena, "elem", "Type_Info", ST_TE_PTR));
+                       ST_type_info_wrapped_field(se->arena, "elem", ST_NAME_TYPE_INFO, ST_TE_PTR));
     ST_da_append_arena(se->arena, &d->struct_.fields, ST_type_info_field(se->arena, "count", "i64"));
     ST_da_append_arena(se->arena, &d->struct_.fields,
-                       ST_type_info_wrapped_field(se->arena, "members", "Member_Info", ST_TE_ARRAY));
+                       ST_type_info_wrapped_field(se->arena, "members", ST_NAME_MEMBER_INFO, ST_TE_ARRAY));
 
     // both names must be visible before either struct is laid out: they refer to each other
     ST_sym_insert(se, &se->types, ST_sym_new(se, ST_SYM_TYPE, mi->name, mi, NULL, 0, 0));
@@ -9654,7 +9647,7 @@ static void ST_sema_synth_any(ST_sema_t *se) {
     info.name = ST_cstr_to_str("info");
     ST_tyexpr_t *ptr = ST_tyexpr_new(se->arena, ST_TE_PTR, 0, 0);
     ST_tyexpr_t *inner = ST_tyexpr_new(se->arena, ST_TE_NAME, 0, 0);
-    inner->name = ST_cstr_to_str("Type_Info");
+    inner->name = ST_cstr_to_str(ST_NAME_TYPE_INFO);
     ptr->inner = inner;
     info.te = ptr;
     ST_da_append_arena(se->arena, &d->struct_.fields, info);

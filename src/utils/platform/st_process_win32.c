@@ -152,7 +152,8 @@ b8 ST_path_is_absolute(const char *path) {
     b8 has_drive = ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
                    path[1] == ':' && (path[2] == '\\' || path[2] == '/');
     b8 is_unc = (path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/');
-    return has_drive || is_unc;
+    b8 is_rooted = path[0] == '\\' || path[0] == '/';
+    return has_drive || is_unc || is_rooted;
 }
 
 char ST_path_separator(void) {

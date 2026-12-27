@@ -319,13 +319,13 @@ static char *st_abs_path_cstr(ST_arena_t *arena, const char *path) {
 
 static char *st_temp_path(ST_arena_t *arena, const char *name) {
 #ifdef _WIN32
+    // Intermediates go in .build under the current directory (Temp is unreliable under wine)
+    CreateDirectoryA(".build", NULL); // fine if it already exists
     char dir[MAX_PATH];
-    DWORD n = GetTempPathA(MAX_PATH, dir);
+    DWORD n = GetFullPathNameA(".build\\", MAX_PATH, dir, NULL);
     if (n == 0 || n >= MAX_PATH) {
-        dir[0] = '.';
-        dir[1] = '\\';
-        dir[2] = 0;
-        n = 2;
+        memcpy(dir, ".build\\", 8);
+        n = 7;
     }
 #else
     const char *dir = "/tmp/";
@@ -804,7 +804,12 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
     }
 
     const char *asm_path = stage == ST_STAGE_ASM ? (output ? output : "test.asm")
-                                                  : st_temp_unique(arena, "storthc_build", ".asm");
+                                                  :
+#ifdef _WIN32
+                           st_temp_path(arena, st_default_out_name(arena, path, ".asm"));
+#else
+                           st_temp_unique(arena, "storthc_build", ".asm");
+#endif
     if (stage != ST_STAGE_ASM)
         tmp_asm = asm_path;
     FILE *f = fopen(asm_path, "wb");
@@ -832,7 +837,12 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
     }
 
     const char *obj_path = stage == ST_STAGE_OBJ ? (output ? output : "test.o")
-                                                  : st_temp_unique(arena, "storthc_build", ".o");
+                                                  :
+#ifdef _WIN32
+                           st_temp_path(arena, st_default_out_name(arena, path, ".o"));
+#else
+                           st_temp_unique(arena, "storthc_build", ".o");
+#endif
     if (stage != ST_STAGE_OBJ)
         tmp_obj = obj_path;
 
@@ -876,12 +886,18 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
 done:
     if (!quiet && !summary_printed && ok)
         st_print_summary(t_frontend, t_middle, t_backend_write, t_assemble, t_link);
+#ifdef _WIN32
+    // Keep .build intact: under wine 'link' can return before it has read the object
+    ST_unused(tmp_asm);
+    ST_unused(tmp_obj);
+#else
     if (ok) {
         if (tmp_asm)
             remove(tmp_asm);
         if (tmp_obj)
             remove(tmp_obj);
     }
+#endif
     return ok;
 }
 

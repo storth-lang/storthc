@@ -62,6 +62,24 @@ b8 ST_access_file(const char *path) {
     return (b8)_access(path, 0);
 }
 
+b8 ST_is_dir(const char *path) {
+    DWORD attr = GetFileAttributesA(path);
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+b8 ST_exe_dir(char *out, u32 cap) {
+    DWORD n = GetModuleFileNameA(NULL, out, cap);
+    if (n == 0 || n >= cap)
+        return 0;
+    char *s1 = strrchr(out, '/');
+    char *s2 = strrchr(out, '\\');
+    char *slash = s1 > s2 ? s1 : s2;
+    if (!slash)
+        return 0;
+    *slash = 0;
+    return 1;
+}
+
 void *ST_load_dynlib(const char *dll_path) {
     return (void *)LoadLibraryA(dll_path);
 }

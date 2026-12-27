@@ -117,4 +117,5 @@ impl Result {
 
 #import "Libc";
 #import "Os";
-#load "log.st";
+
+#load "linux.st";

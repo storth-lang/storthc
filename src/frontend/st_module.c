@@ -6,9 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
-#include <unistd.h>
-#endif
 
 #include "../utils/platform/st_platform.h"
 #include "../utils/st_string.h"
@@ -37,118 +34,93 @@ static ST_string_t ST_mod_dirname(ST_string_t path) {
     return (ST_string_t){.data = path.data, .len = i - 1};
 }
 
-static ST_string_t ST_mod_join(ST_arena_t *a, const char *dir, ST_string_t rel) {
-    if (rel.len && ST_path_is_absolute((const char *)rel.data)) {
-        u8 *buf = ST_arena_push(a, rel.len + 1);
-        memcpy(buf, rel.data, rel.len);
-        buf[rel.len] = 0;
-        return (ST_string_t){.data = buf, .len = rel.len};
-    }
-    u32 dlen = (u32)strlen(dir);
-    u32 total = dlen + 1 + rel.len;
-    u8 *buf = ST_arena_push(a, total + 1);
-    memcpy(buf, dir, dlen);
-    buf[dlen] = '/';
-    memcpy(buf + dlen + 1, rel.data, rel.len);
-    buf[total] = 0;
-    return (ST_string_t){.data = buf, .len = total};
+static void ST_mod_add_dir(ST_arena_t *arena, ST_strings_t *out, const char *base,
+                           const char *suffix) {
+    u32 blen = (u32)strlen(base), slen = (u32)strlen(suffix);
+    u8 *buf = ST_arena_push(arena, blen + slen + 1);
+    memcpy(buf, base, blen);
+    memcpy(buf + blen, suffix, slen);
+    buf[blen + slen] = 0;
+    ST_string_t dir = {.data = buf, .len = blen + slen};
+    ST_da_append_arena(arena, out, dir);
 }
 
-static ST_string_t ST_mod_module_file(ST_arena_t *a, const char *dir, ST_string_t name) {
-    u32 dlen = (u32)strlen(dir);
-    u32 total = dlen + 1 + name.len + 10;
-    u8 *buf = ST_arena_push(a, total + 1);
-    u32 n = 0;
-    memcpy(buf, dir, dlen);
-    n += dlen;
-    buf[n++] = '/';
-    memcpy(buf + n, name.data, name.len);
-    n += name.len;
-    memcpy(buf + n, "/module.st", 10);
-    n += 10;
-    buf[n] = 0;
-    return (ST_string_t){.data = buf, .len = n};
-}
+ST_strings_t ST_modules_search_dirs(ST_arena_t *arena, ST_string_t project_root,
+                                    ST_string_t sibling_root, ST_strings_t *import_dirs) {
+    ST_strings_t out = {0};
 
-static b8 ST_mod_resolve(ST_arena_t *arena, ST_string_t importer_dir, ST_string_t name,
-                         ST_strings_t *import_dirs, ST_string_t sibling_root,
-                         ST_string_t *out_path) {
-    ST_string_t rel = {0};
-    {
-        u32 total = 8 + name.len + 10; // "modules/" + name + "/module.st"
-        u8 *buf = ST_arena_push(arena, total + 1);
-        u32 n = 0;
-        memcpy(buf + n, "modules/", 8);
-        n += 8;
-        memcpy(buf + n, name.data, name.len);
-        n += name.len;
-        memcpy(buf + n, "/module.st", 10);
-        n += 10;
-        buf[n] = 0;
-        rel = (ST_string_t){.data = buf, .len = n};
+    for (u32 i = 0; import_dirs && i < import_dirs->count; i++) {
+        ST_string_t abs = ST_abs_path(arena, ST_mod_cstr(arena, import_dirs->items[i]));
+        ST_mod_add_dir(arena, &out, ST_mod_cstr(arena, abs), "/modules");
     }
 
-    if (import_dirs) {
-        ST_forrange(0, import_dirs->count) {
-            ST_string_t abs_dir = ST_abs_path(arena, ST_mod_cstr(arena, import_dirs->items[i]));
-            ST_string_t candidate = ST_mod_join(arena, ST_mod_cstr(arena, abs_dir), rel);
-            if (ST_access_file(ST_mod_cstr(arena, candidate)) == 0) {
-                *out_path = ST_abs_path(arena, ST_mod_cstr(arena, candidate));
-                return 1;
-            }
-        }
-    }
+    if (sibling_root.len)
+        ST_mod_add_dir(arena, &out, ST_mod_cstr(arena, sibling_root), "");
 
-    if (sibling_root.len) {
-        ST_string_t sib = ST_mod_module_file(arena, ST_mod_cstr(arena, sibling_root), name);
-        if (ST_access_file(ST_mod_cstr(arena, sib)) == 0) {
-            *out_path = ST_abs_path(arena, ST_mod_cstr(arena, sib));
-            return 1;
-        }
-    }
+    ST_mod_add_dir(arena, &out, ST_mod_cstr(arena, project_root), "/modules");
 
-    ST_string_t candidate = ST_mod_join(arena, ST_mod_cstr(arena, importer_dir), rel);
-    if (ST_access_file(ST_mod_cstr(arena, candidate)) == 0) {
-        *out_path = ST_abs_path(arena, ST_mod_cstr(arena, candidate));
-        return 1;
-    }
-
-    #ifndef _WIN32
     const char *env = getenv("STORTHC_MODULE_PATH");
-    if (env && *env) {
-        candidate = ST_mod_module_file(arena, env, name);
-        if (ST_access_file(ST_mod_cstr(arena, candidate)) == 0) {
-            *out_path = ST_abs_path(arena, ST_mod_cstr(arena, candidate));
+    if (env && *env)
+        ST_mod_add_dir(arena, &out, env, "");
+
+    char exe[4096];
+    if (ST_exe_dir(exe, sizeof(exe))) {
+        ST_mod_add_dir(arena, &out, exe, "/../modules");
+#ifdef _WIN32
+        ST_mod_add_dir(arena, &out, exe, "/modules");
+#endif
+    }
+
+    ST_mod_add_dir(arena, &out, ST_MODULES_DIR, "");
+    return out;
+}
+
+b8 ST_modules_find(ST_arena_t *arena, ST_strings_t *dirs, ST_string_t name,
+                   ST_string_t *out_path) {
+    for (u32 i = 0; i < dirs->count; i++) {
+        ST_string_t dir = dirs->items[i];
+        u32 total = dir.len + 1 + name.len + 10;
+        u8 *buf = ST_arena_push(arena, total + 1);
+        memcpy(buf, dir.data, dir.len);
+        buf[dir.len] = '/';
+        memcpy(buf + dir.len + 1, name.data, name.len);
+        memcpy(buf + dir.len + 1 + name.len, "/module.st", 10);
+        buf[total] = 0;
+        if (ST_access_file((const char *)buf) == 0) {
+            *out_path = ST_abs_path(arena, (const char *)buf);
             return 1;
         }
     }
-
-    // TASK(20261212-041122): Find the equivalent for readlin in windows
-    char exe[4096];
-    ssize_t en = readlink("/proc/self/exe", exe, sizeof(exe) - 16);
-    if (en > 0) {
-        exe[en] = 0;
-        char *slash = strrchr(exe, '/');
-        if (slash) {
-            strcpy(slash, "/../modules");
-            candidate = ST_mod_module_file(arena, exe, name);
-            if (ST_access_file(ST_mod_cstr(arena, candidate)) == 0) {
-                *out_path = ST_abs_path(arena, ST_mod_cstr(arena, candidate));
-                return 1;
-            }
-        }
-    }
-
-    candidate = ST_mod_module_file(arena, ST_MODULES_DIR, name);
-    #endif
-
-    if (ST_access_file(ST_mod_cstr(arena, candidate)) == 0) {
-        *out_path = ST_abs_path(arena, ST_mod_cstr(arena, candidate));
-        return 1;
-    }
-
-
     return 0;
+}
+
+ST_string_t ST_modules_sibling_root(ST_string_t file) {
+    u32 start = file.len;
+    while (start > 0 && file.data[start - 1] != '/' && file.data[start - 1] != '\\')
+        start--;
+    ST_string_t base = {.data = file.data + start, .len = file.len - start};
+    if (!ST_string_eq_cstr(base, "module.st"))
+        return (ST_string_t){0};
+    return ST_mod_dirname(ST_mod_dirname(file));
+}
+
+static void ST_mod_not_found(ST_arena_t *arena, ST_diag_t *diag, ST_decl_t *d,
+                             ST_strings_t *dirs) {
+    ST_sb_t list = {0};
+    for (u32 i = 0; i < dirs->count; i++) {
+        if (i) {
+            ST_da_append_arena(arena, &list, (u8)',');
+            ST_da_append_arena(arena, &list, (u8)' ');
+        }
+        for (u32 k = 0; k < dirs->items[i].len; k++)
+            ST_da_append_arena(arena, &list, dirs->items[i].data[k]);
+    }
+    ST_string_t searched = {.data = list.items, .len = list.count};
+    ST_diag_error(diag, d->line, d->col,
+                  "cannot find module '" ST_sv_fmt "' (searched for '" ST_sv_fmt
+                  "/module.st' in: " ST_sv_fmt ")",
+                  ST_sv_args(d->import_.module_name), ST_sv_args(d->import_.module_name),
+                  ST_sv_args(searched));
 }
 
 typedef struct {
@@ -795,16 +767,10 @@ static b8 ST_module_process_file(ST_module_ctx_t *ctx, ST_string_t path, ST_stri
             ST_string_t dep_path;
             ctx->diag->file = path;
             ctx->diag->src = ST_srcmap_get(ctx->srcs, path);
-            if (!ST_mod_resolve(ctx->arena, ctx->project_root, d->import_.module_name,
-                                ctx->import_dirs, sibling_root, &dep_path)) {
-                ST_diag_error(ctx->diag, d->line, d->col,
-                              "cannot find module '" ST_sv_fmt "' (looked in "
-                              "-import_dir dirs, "
-                              "'<file dir>/modules/" ST_sv_fmt "/module.st', "
-                              "$STORTHC_MODULE_PATH, and "
-                              ST_MODULES_DIR "/" ST_sv_fmt "/module.st)",
-                              ST_sv_args(d->import_.module_name), ST_sv_args(d->import_.module_name),
-                              ST_sv_args(d->import_.module_name));
+            ST_strings_t dirs = ST_modules_search_dirs(ctx->arena, ctx->project_root, sibling_root,
+                                                       ctx->import_dirs);
+            if (!ST_modules_find(ctx->arena, &dirs, d->import_.module_name, &dep_path)) {
+                ST_mod_not_found(ctx->arena, ctx->diag, d, &dirs);
                 ok = 0;
                 continue;
             }
@@ -892,16 +858,11 @@ b8 ST_modules_process(ST_arena_t *arena, ST_program_t *root_prog, ST_string_t ro
         ST_string_t dep_path;
         diag->file = root_file;
         diag->src = ST_srcmap_get(srcs, root_file);
-        if (!ST_mod_resolve(arena, ctx.project_root, d->import_.module_name, ctx.import_dirs,
-                            (ST_string_t){0}, &dep_path)) {
-            ST_diag_error(diag, d->line, d->col,
-                          "cannot find module '" ST_sv_fmt "' (looked in "
-                          "-import_dir dirs, "
-                          "'<file dir>/modules/" ST_sv_fmt "/module.st', "
-                          "$STORTHC_MODULE_PATH, and "
-                          ST_MODULES_DIR "/" ST_sv_fmt "/module.st)",
-                          ST_sv_args(d->import_.module_name), ST_sv_args(d->import_.module_name),
-                          ST_sv_args(d->import_.module_name));
+        ST_strings_t dirs = ST_modules_search_dirs(arena, ctx.project_root,
+                                                   ST_modules_sibling_root(root_file),
+                                                   ctx.import_dirs);
+        if (!ST_modules_find(arena, &dirs, d->import_.module_name, &dep_path)) {
+            ST_mod_not_found(arena, diag, d, &dirs);
             ok = 0;
             continue;
         }

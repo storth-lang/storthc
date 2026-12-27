@@ -11,6 +11,12 @@ const char *ST_keyword_names[ST_KEYWORD_COUNT] = {
 #undef ST_KEYWORD
 };
 
+const char *ST_directive_names[ST_DIRECTIVE_COUNT] = {
+#define ST_DIRECTIVE(e, s) s,
+    ST_DIRECTIVE_LIST
+#undef ST_DIRECTIVE
+};
+
 const char *ST_type_names[ST_TYPE_COUNT] = {
 #define ST_TYPE(e, s) s,
     ST_TYPE_LIST

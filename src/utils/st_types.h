@@ -67,6 +67,39 @@ typedef enum {
         ST_TYPE_COUNT,
 } ST_type_t;
 
+#define ST_DIRECTIVE_LIST                                                                          \
+    ST_DIRECTIVE(ST_dimport, "#import")                                                            \
+    ST_DIRECTIVE(ST_dload, "#load")                                                                \
+    ST_DIRECTIVE(ST_dscope_file, "#scope_file")                                                    \
+    ST_DIRECTIVE(ST_dscope_export, "#scope_export")                                                \
+    ST_DIRECTIVE(ST_dscope_push, "#scope_push")                                                    \
+    ST_DIRECTIVE(ST_dscope_pop, "#scope_pop")                                                      \
+    ST_DIRECTIVE(ST_dasm, "#asm")                                                                  \
+    ST_DIRECTIVE(ST_dbody, "#body")                                                                \
+    ST_DIRECTIVE(ST_dcaller_location, "#caller_location")                                          \
+    ST_DIRECTIVE(ST_dcomp_error, "#comp_error")                                                    \
+    ST_DIRECTIVE(ST_dfields, "#fields")                                                            \
+    ST_DIRECTIVE(ST_dif, "#if")                                                                    \
+    ST_DIRECTIVE(ST_delse, "#else")                                                                \
+    ST_DIRECTIVE(ST_dcase, "#case")                                                                \
+    ST_DIRECTIVE(ST_ddefault, "#default")                                                          \
+    ST_DIRECTIVE(ST_dfor, "#for")                                                                  \
+    ST_DIRECTIVE(ST_dcomptime, "#comptime")                                                        \
+    ST_DIRECTIVE(ST_dpad, "#pad")                                                                  \
+    ST_DIRECTIVE(ST_dpack, "#pack")                                                                \
+    ST_DIRECTIVE(ST_dunion, "#union")
+
+typedef enum {
+#define ST_DIRECTIVE(e, s) e,
+    ST_DIRECTIVE_LIST
+#undef ST_DIRECTIVE
+        ST_DIRECTIVE_COUNT,
+} ST_directive_t;
+
+#define ST_NAME_TYPE_INFO "Type_Info"
+#define ST_NAME_MEMBER_INFO "Member_Info"
+
+extern const char *ST_directive_names[ST_DIRECTIVE_COUNT];
 extern const char *ST_type_names[ST_TYPE_COUNT];
 extern const char *ST_keyword_names[ST_KEYWORD_COUNT];
 

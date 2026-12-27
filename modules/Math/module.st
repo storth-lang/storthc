@@ -129,12 +129,12 @@ impl Vector2 {
         self.y += v.y;
     }
 
-    fn (self: *Self, v: $T) {
+    fn sub(self: *Self, v: $T) {
         self.x -= v;
         self.y -= v;
     }
 
-    fn (self: *Self, v: Self) {
+    fn sub(self: *Self, v: Self) {
         self.x -= v.x;
         self.y -= v.y;
     }

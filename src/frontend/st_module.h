@@ -45,6 +45,12 @@
 // (may be NULL or empty). Each entry may be relative to the process cwd or
 // absolute; ST_modules_process expands it to an absolute path itself, so
 // callers can pass the raw flag values straight through.
+ST_strings_t ST_modules_search_dirs(ST_arena_t *arena, ST_string_t project_root,
+                                    ST_string_t sibling_root, ST_strings_t *import_dirs);
+b8 ST_modules_find(ST_arena_t *arena, ST_strings_t *dirs, ST_string_t name,
+                   ST_string_t *out_path);
+ST_string_t ST_modules_sibling_root(ST_string_t file);
+
 b8 ST_modules_process(ST_arena_t *arena, ST_program_t *root_prog, ST_string_t root_file,
                       ST_srcmap_t *srcs, ST_diag_t *diag, ST_strings_t *import_dirs);
 

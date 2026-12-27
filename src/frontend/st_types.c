@@ -46,6 +46,11 @@ void ST_ty_ctx_init(ST_ty_ctx_t *ctx, ST_arena_t *arena) {
     ctx->prim[ST_tbool] = ST_ty_alloc(ctx, ST_TY_BOOL, 1, 1);
     ctx->prim[ST_tstring] = ST_ty_alloc(ctx, ST_TY_STRING, 16, 8);
     ctx->prim[ST_tsrc_loc] = NULL;
+    ST_ty_t *text = ctx->prim[ST_tstring];
+    ST_ty_field_t text_ptr = {ST_cstr_to_str("ptr"), ST_ty_ptr(ctx, ctx->prim[ST_tchar]), 0};
+    ST_ty_field_t text_len = {ST_cstr_to_str("len"), ctx->prim[ST_ti64], 8};
+    ST_da_append_arena(ctx->arena, &text->fields, text_ptr);
+    ST_da_append_arena(ctx->arena, &text->fields, text_len);
 
     ctx->untyped_int = ST_ty_alloc(ctx, ST_TY_UNTYPED_INT, 8, 8);
     ctx->untyped_int->width = 64;

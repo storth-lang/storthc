@@ -13,6 +13,8 @@ void ST_glob_free(ST_glob_t *glob);
 
 f64 ST_get_current_time();
 b8 ST_access_file(const char *path);
+b8 ST_is_dir(const char *path);
+b8 ST_exe_dir(char *out, u32 cap);
 
 void *ST_load_dynlib(const char *dll_path);
 void *ST_load_dynlib_fn(void *dyn_handle, const char *dll_fn_name);

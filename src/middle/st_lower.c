@@ -419,9 +419,9 @@ static ST_ty_t *ST_lower_tyexpr(ST_lower_ctx_t *c, ST_tyexpr_t *te) {
             if (d)
                 return ST_ty_for_decls(&c->sema->tys, d);
             // compiler synthesized types have no decl in the program
-            if (ST_string_eq_cstr(te->name, "Type_Info"))
+            if (ST_string_eq_cstr(te->name, ST_NAME_TYPE_INFO))
                 return c->sema->type_info_ty;
-            if (ST_string_eq_cstr(te->name, "Member_Info"))
+            if (ST_string_eq_cstr(te->name, ST_NAME_MEMBER_INFO))
                 return c->sema->member_info_ty;
             if (ST_string_eq_cstr(te->name, "Type"))
                 return ST_ty_ptr(&c->sema->tys, c->sema->type_info_ty);

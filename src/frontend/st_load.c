@@ -2,6 +2,7 @@
 
 #include "st_load.h"
 #include "../utils/platform/st_platform.h"
+#include "../utils/st_diagnostic.h"
 
 typedef struct {
     ST_arena_t *arena;
@@ -37,8 +38,14 @@ static ST_string_t ST_join_dir(ST_arena_t *a, ST_string_t dir, ST_string_t rel) 
     return (ST_string_t){.data = buf, .len = total};
 }
 
+// Where the '#load' that asked for a file is, so errors can point at it
+typedef struct {
+    ST_string_t file, src;
+    u32 line, col;
+} ST_load_site_t;
+
 static b8 ST_load_expand(ST_load_ctx_t *ctx, ST_string_t path, ST_string_t from_dir,
-                         ST_tokens_t *out) {
+                         const ST_load_site_t *site, ST_tokens_t *out) {
 
     ST_string_t full = ST_join_dir(ctx->arena, from_dir, path);
     ST_string_t canon = ST_abs_path(ctx->arena, ST_str_cstr(ctx->arena, full));
@@ -54,9 +61,15 @@ static b8 ST_load_expand(ST_load_ctx_t *ctx, ST_string_t path, ST_string_t from_
 
     ST_string_t src;
     if (!ST_read_entire_file(ctx->arena, &src, ST_str_cstr(ctx->arena, canon))) {
-        fprintf(stderr,
-                ST_COLOR_BOLD_RED "error: " ST_COLOR_RESET "could not load '" ST_sv_fmt "'\n",
-                ST_sv_args(canon));
+        if (site) {
+            ST_diag_t diag = {.src = site->src, .file = site->file};
+            ST_diag_error(&diag, site->line, site->col, "could not load '" ST_sv_fmt "'",
+                          ST_sv_args(canon));
+        } else {
+            fprintf(stderr,
+                    ST_COLOR_BOLD_RED "error: " ST_COLOR_RESET "could not load '" ST_sv_fmt "'\n",
+                    ST_sv_args(canon));
+        }
         return 0;
     }
     if (ctx->srcs)
@@ -70,35 +83,32 @@ static b8 ST_load_expand(ST_load_ctx_t *ctx, ST_string_t path, ST_string_t from_
 
     for (u32 i = 0; i < toks.count; i++) {
         ST_token_t *t = &toks.items[i];
-        if (t->kind == ST_TSYMBOL && ST_string_eq_cstr(t->text, "#load")) {
+        if (t->kind == ST_TSYMBOL && ST_string_eq_cstr(t->text, ST_directive_names[ST_dload])) {
             if (i + 1 >= toks.count || toks.items[i + 1].kind != ST_TSTRING) {
-                fprintf(stderr,
-                        ST_COLOR_BOLD_RED "error: " ST_COLOR_RESET ST_sv_fmt
-                                          ":%u:%u: expected a string after 'load'\n",
-                        ST_sv_args(canon), t->line, t->col);
+                ST_diag_t diag = {.src = src, .file = canon};
+                ST_diag_error(&diag, t->line, t->col, "expected a string after 'load'");
                 return 0;
             }
             ST_string_t rel = toks.items[i + 1].str;
             if (i + 2 >= toks.count || toks.items[i + 2].kind != ST_TSYMBOL ||
                 !ST_string_eq_cstr(toks.items[i + 2].text, ";")) {
-                fprintf(stderr,
-                        ST_COLOR_BOLD_RED "error: " ST_COLOR_RESET ST_sv_fmt
-                                          ":%u:%u: expected ';' after '#load'\n",
-                        ST_sv_args(canon), t->line, t->col);
+                ST_diag_t diag = {.src = src, .file = canon};
+                ST_diag_error(&diag, t->line, t->col, "expected ';' after '#load'");
                 return 0;
             }
             u32 next = i + 3;
+            ST_load_site_t here = {canon, src, toks.items[i + 1].line, toks.items[i + 1].col};
 
             ST_token_t mark = *t;
 
             mark.kind = ST_TSYMBOL;
-            mark.text = ST_cstr_to_str("#scope_push");
+            mark.text = ST_cstr_to_str((char *)ST_directive_names[ST_dscope_push]);
             ST_da_append_arena(ctx->arena, out, mark);
 
-            if (!ST_load_expand(ctx, rel, dir, out))
+            if (!ST_load_expand(ctx, rel, dir, &here, out))
                 return 0;
 
-            mark.text = ST_cstr_to_str("#scope_pop");
+            mark.text = ST_cstr_to_str((char *)ST_directive_names[ST_dscope_pop]);
             ST_da_append_arena(ctx->arena, out, mark);
 
             i = next - 1;
@@ -113,7 +123,7 @@ b8 ST_load_file(ST_arena_t *arena, ST_string_t entry_path, ST_srcmap_t *srcs, ST
     ST_load_ctx_t ctx = {.arena = arena, .srcs = srcs};
     ST_ht_init(arena, &ctx.seen, 16);
     *out = (ST_tokens_t){0};
-    b8 ok = ST_load_expand(&ctx, entry_path, ST_cstr_to_str("."), out);
+    b8 ok = ST_load_expand(&ctx, entry_path, ST_cstr_to_str("."), NULL, out);
     out->ok = ok;
     return ok;
 }

@@ -350,10 +350,10 @@ static ST_tyexpr_t *ST_parse_type(ST_parser_t *p) {
         }
         return te;
     }
-    if (ST_tok_is_symbol(t, "#body")) {
+    if (ST_tok_is_symbol(t, ST_directive_names[ST_dbody])) {
         p->pos++;
         ST_tyexpr_t *te = ST_tyexpr_new(p->arena, ST_TE_NAME, t->line, t->col);
-        te->name = ST_cstr_to_str("#body");
+        te->name = ST_cstr_to_str((char *)ST_directive_names[ST_dbody]);
         te->is_generic_param = 1;
         te->is_body = 1;
         return te;
@@ -718,7 +718,7 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
         return e;
     }
 
-    if (ST_tok_is_symbol(t, "#asm")) {
+    if (ST_tok_is_symbol(t, ST_directive_names[ST_dasm])) {
         p->pos++;
         ST_expr_t *e = ST_expr_new(p->arena, ST_EX_ASM, t->line, t->col);
         if (!ST_parse_asm_tokens(p, &e->asm_.tokens, &e->asm_.n_tokens))
@@ -726,14 +726,14 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
         return e;
     }
 
-    if (ST_tok_is_symbol(t, "#caller_location")) {
+    if (ST_tok_is_symbol(t, ST_directive_names[ST_dcaller_location])) {
         p->pos++;
         ST_expr_t *e = ST_expr_new(p->arena, ST_EX_CODE_LOC, t->line, t->col);
         e->sval = p->file;
         return e;
     }
 
-    if (ST_tok_is_symbol(t, "#comp_error")) {
+    if (ST_tok_is_symbol(t, ST_directive_names[ST_dcomp_error])) {
         p->pos++;
         if (!ST_expect_sym(p, "("))
             return NULL;
@@ -776,7 +776,7 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
     if ((ST_tok_is_ident(t) && ST_tok_is_symbol(ST_peek2(p), "(") &&
          (ST_string_eq_cstr(t->text, "kind") || ST_string_eq_cstr(t->text, "cstr") ||
           ST_string_eq_cstr(t->text, "fields"))) ||
-        (ST_tok_is_symbol(t, "#fields") && ST_tok_is_symbol(ST_peek2(p), "("))) {
+        (ST_tok_is_symbol(t, ST_directive_names[ST_dfields]) && ST_tok_is_symbol(ST_peek2(p), "("))) {
         ST_expr_kind_t kind = ST_string_eq_cstr(t->text, "kind")   ? ST_EX_KIND
                               : ST_string_eq_cstr(t->text, "cstr") ? ST_EX_CSTR
                                                                     : ST_EX_FIELDS;
@@ -1214,9 +1214,9 @@ static b8 ST_is_lvalue(ST_expr_t *e) {
 static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime);
 
 static ST_stmt_t *ST_parse_if_else(ST_parser_t *p, ST_stmt_t *s, b8 is_comptime) {
-    if (ST_at_kw(p, ST_kelse) || ST_at_symbol(p, "#else")) {
+    if (ST_at_kw(p, ST_kelse) || ST_at_symbol(p, ST_directive_names[ST_delse])) {
         ST_token_t *et = ST_peek(p);
-        b8 else_is_comptime = ST_tok_is_symbol(et, "#else");
+        b8 else_is_comptime = ST_tok_is_symbol(et, ST_directive_names[ST_delse]);
         if (is_comptime && !else_is_comptime) {
             ST_perr_tok(p, et,
                         "'#if' needs '#else', not plain 'else' "
@@ -1248,7 +1248,7 @@ static ST_stmt_t *ST_parse_if_else(ST_parser_t *p, ST_stmt_t *s, b8 is_comptime)
 
 static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
     ST_token_t *t = ST_peek(p);
-    b8 is_comptime = force_comptime || ST_tok_is_symbol(t, "#if");
+    b8 is_comptime = force_comptime || ST_tok_is_symbol(t, ST_directive_names[ST_dif]);
     p->pos++;
     ST_expr_t *cond = ST_parse_cond(p);
     if (!cond)
@@ -1262,7 +1262,7 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
         scan++;
     ST_token_t *first = ST_tok_at(p, scan);
     if (ST_tok_is_kw(first, ST_kcase) || ST_tok_is_kw(first, ST_kdefault) ||
-        ST_tok_is_symbol(first, "#case") || ST_tok_is_symbol(first, "#default")) {
+        ST_tok_is_symbol(first, ST_directive_names[ST_dcase]) || ST_tok_is_symbol(first, ST_directive_names[ST_ddefault])) {
         ST_stmt_t *s = ST_stmt_new(p->arena, ST_ST_SWITCH, t->line, t->col);
         s->switch_.cond = cond;
         s->switch_.is_comptime = is_comptime;
@@ -1272,8 +1272,8 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
                 continue;
             }
             ST_token_t *ct = ST_peek(p);
-            b8 is_case = ST_tok_is_kw(ct, ST_kcase) || ST_tok_is_symbol(ct, "#case");
-            b8 is_default = ST_tok_is_kw(ct, ST_kdefault) || ST_tok_is_symbol(ct, "#default");
+            b8 is_case = ST_tok_is_kw(ct, ST_kcase) || ST_tok_is_symbol(ct, ST_directive_names[ST_dcase]);
+            b8 is_default = ST_tok_is_kw(ct, ST_kdefault) || ST_tok_is_symbol(ct, ST_directive_names[ST_ddefault]);
             if (!is_case && !is_default) {
                 ST_perr_tok(p, ct, "expected 'case' or 'default' inside a switch body");
                 ST_sync_stmt(p);
@@ -1319,7 +1319,7 @@ static ST_stmt_t *ST_parse_if(ST_parser_t *p, b8 force_comptime) {
 
 static ST_stmt_t *ST_parse_for(ST_parser_t *p) {
     ST_token_t *t = ST_peek(p);
-    b8 is_comptime = ST_tok_is_symbol(t, "#for");
+    b8 is_comptime = ST_tok_is_symbol(t, ST_directive_names[ST_dfor]);
     p->pos++;
     b8 deref_iter = 0;
     b8 ref_iter = 0;
@@ -1422,7 +1422,7 @@ static ST_stmt_t *ST_parse_decl_stmt(ST_parser_t *p, ST_token_t *name_tok) {
     if (ST_at_symbol(p, ":=") || ST_at_symbol(p, "::")) {
         s->decl.is_const = ST_at_symbol(p, "::");
         p->pos++;
-        if (s->decl.is_const && ST_at_symbol(p, "#comptime")) {
+        if (s->decl.is_const && ST_at_symbol(p, ST_directive_names[ST_dcomptime])) {
             p->pos++;
             s->decl.is_comptime = 1;
         }
@@ -1447,7 +1447,7 @@ static ST_stmt_t *ST_parse_decl_stmt(ST_parser_t *p, ST_token_t *name_tok) {
         // 'x : T : expr;'
         p->pos++;
         s->decl.is_const = 1;
-        if (ST_at_symbol(p, "#comptime")) {
+        if (ST_at_symbol(p, ST_directive_names[ST_dcomptime])) {
             p->pos++;
             s->decl.is_comptime = 1;
         }
@@ -1577,10 +1577,10 @@ static ST_stmt_t *ST_parse_stmt(ST_parser_t *p) {
         return ST_parse_stmt(p);
     }
 
-    if (ST_tok_is_symbol(t, "#asm"))
+    if (ST_tok_is_symbol(t, ST_directive_names[ST_dasm]))
         return ST_parse_asm_stmt(p);
 
-    if (ST_tok_is_symbol(t, "#comptime")) {
+    if (ST_tok_is_symbol(t, ST_directive_names[ST_dcomptime])) {
         p->pos++;
         ST_stmt_t *s = ST_stmt_new(p->arena, ST_ST_COMPTIME_BLOCK, t->line, t->col);
         if (!ST_expect_sym(p, "{"))
@@ -1597,8 +1597,8 @@ static ST_stmt_t *ST_parse_stmt(ST_parser_t *p) {
     }
 
     if (t->kind == ST_TSYMBOL && t->text.len > 1 && t->text.data[0] == '#' &&
-        !ST_string_eq_cstr(t->text, "#if") &&
-        !ST_string_eq_cstr(t->text, "#comp_error") && !ST_string_eq_cstr(t->text, "#for")) {
+        !ST_string_eq_cstr(t->text, ST_directive_names[ST_dif]) &&
+        !ST_string_eq_cstr(t->text, ST_directive_names[ST_dcomp_error]) && !ST_string_eq_cstr(t->text, ST_directive_names[ST_dfor])) {
         ST_perr_tok(p, t, "'" ST_sv_fmt "' is not supported in storthc yet", ST_sv_args(t->text));
         return NULL;
     }
@@ -1624,9 +1624,9 @@ static ST_stmt_t *ST_parse_stmt(ST_parser_t *p) {
         return s;
     }
 
-    if (ST_tok_is_kw(t, ST_kif) || ST_tok_is_symbol(t, "#if"))
+    if (ST_tok_is_kw(t, ST_kif) || ST_tok_is_symbol(t, ST_directive_names[ST_dif]))
         return ST_parse_if(p, 0);
-    if (ST_tok_is_kw(t, ST_kfor) || ST_tok_is_symbol(t, "#for"))
+    if (ST_tok_is_kw(t, ST_kfor) || ST_tok_is_symbol(t, ST_directive_names[ST_dfor]))
         return ST_parse_for(p);
 
     if (ST_tok_is_kw(t, ST_kwhile)) {
@@ -2040,7 +2040,7 @@ static void ST_register_type_param(ST_parser_t *p, ST_fn_sig_t *sig) {
         return;
     ST_param_t *pm = &sig->params.items[sig->params.count - 1];
     if (!pm->te || pm->te->kind != ST_TE_NAME || pm->te->is_generic_param ||
-        pm->te->module_alias.len || !ST_string_eq_cstr(pm->te->name, "Type_Info"))
+        pm->te->module_alias.len || !ST_string_eq_cstr(pm->te->name, ST_NAME_TYPE_INFO))
         return;
     pm->is_type_param = 1;
     ST_da_append_arena(p->arena, &p->type_params, pm->name);
@@ -2239,13 +2239,13 @@ static ST_decl_t *ST_parse_struct_decl(ST_parser_t *p, ST_string_t name, u32 lin
     if (!ST_parse_generic_list(p, &d->struct_.generics))
         return NULL;
     for (;;) {
-        if (ST_at_symbol(p, "#pad")) {
+        if (ST_at_symbol(p, ST_directive_names[ST_dpad])) {
             d->struct_.packing = ST_PACK_C;
             p->pos++;
-        } else if (ST_at_symbol(p, "#pack")) {
+        } else if (ST_at_symbol(p, ST_directive_names[ST_dpack])) {
             d->struct_.packing = ST_PACK_PACKED;
             p->pos++;
-        } else if (ST_at_symbol(p, "#union")) {
+        } else if (ST_at_symbol(p, ST_directive_names[ST_dunion])) {
             d->struct_.is_union = 1;
             p->pos++;
         } else {
@@ -2380,16 +2380,16 @@ static b8 ST_parse_scope_directive(ST_parser_t *p) {
     ST_token_t *t = ST_peek(p);
     if (!t || t->kind != ST_TSYMBOL)
         return 0;
-    if (ST_string_eq_cstr(t->text, "#scope_file")) {
+    if (ST_string_eq_cstr(t->text, ST_directive_names[ST_dscope_file])) {
         p->scope_file = 1;
-    } else if (ST_string_eq_cstr(t->text, "#scope_export")) {
+    } else if (ST_string_eq_cstr(t->text, ST_directive_names[ST_dscope_export])) {
         p->scope_file = 0;
-    } else if (ST_string_eq_cstr(t->text, "#scope_push")) {
+    } else if (ST_string_eq_cstr(t->text, ST_directive_names[ST_dscope_push])) {
         if (p->scope_depth < 16)
             p->scope_stack[p->scope_depth] = p->scope_file;
         p->scope_depth++;
         p->scope_file = 0;
-    } else if (ST_string_eq_cstr(t->text, "#scope_pop")) {
+    } else if (ST_string_eq_cstr(t->text, ST_directive_names[ST_dscope_pop])) {
         if (p->scope_depth > 0) {
             p->scope_depth--;
             if (p->scope_depth < 16)
@@ -2924,7 +2924,7 @@ static b8 ST_parse_fn_sig(ST_parser_t *p, ST_fn_sig_t *sig, b8 is_extern) {
             sig->rets.count = 0;
         }
     }
-    if (ST_at_symbol(p, "#comptime")) {
+    if (ST_at_symbol(p, ST_directive_names[ST_dcomptime])) {
         if (is_extern) {
             ST_perr_here(p, "'#comptime' cannot be used on an 'extern fn' (it has no body to interpret)");
             return 0;
@@ -3067,7 +3067,7 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
             return NULL;
         if (!ST_expect_sym(p, "::"))
             return NULL;
-        if (ST_at_symbol(p, "#comptime")) {
+        if (ST_at_symbol(p, ST_directive_names[ST_dcomptime])) {
             p->pos++;
             d->const_.is_comptime = 1;
         }
@@ -3084,7 +3084,7 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
         d->is_pub = is_pub;
         d->name = t->text;
         p->pos += 2;
-        if (ST_at_symbol(p, "#comptime")) {
+        if (ST_at_symbol(p, ST_directive_names[ST_dcomptime])) {
             p->pos++;
             d->const_.is_comptime = 1;
         }
@@ -3120,7 +3120,7 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
             d->is_pub = is_pub;
             d->name = nt->text;
             d->const_.te = te;
-            if (ST_at_symbol(p, "#comptime")) {
+            if (ST_at_symbol(p, ST_directive_names[ST_dcomptime])) {
                 p->pos++;
                 d->const_.is_comptime = 1;
             }
@@ -3192,7 +3192,7 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
     if (ST_tok_is_keyword(t, "impl"))
         return ST_parse_method_decl(p, is_pub);
 
-    if (ST_tok_is_symbol(t, "#import")) {
+    if (ST_tok_is_symbol(t, ST_directive_names[ST_dimport])) {
         p->pos++;
         ST_token_t *st = ST_peek(p);
         if (!st || st->kind != ST_TSTRING) {

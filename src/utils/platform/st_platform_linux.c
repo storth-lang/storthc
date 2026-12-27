@@ -4,6 +4,7 @@
 #include <glob.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -76,6 +77,23 @@ f64 ST_get_current_time(void) {
 
 b8 ST_access_file(const char *path) {
     return (b8)access(path, F_OK);
+}
+
+b8 ST_is_dir(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+b8 ST_exe_dir(char *out, u32 cap) {
+    ssize_t n = readlink("/proc/self/exe", out, cap - 1);
+    if (n <= 0 || (u32)n >= cap - 1)
+        return 0;
+    out[n] = 0;
+    char *slash = strrchr(out, '/');
+    if (!slash)
+        return 0;
+    *slash = 0;
+    return 1;
 }
 
 b8 ST_path_is_absolute(const char *path) {

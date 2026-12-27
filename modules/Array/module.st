@@ -6,7 +6,7 @@ Firstly there are three types of arrays to learn about in storth.
     [N]  -> This is a fixed sized array of length N.
     []   -> This is a slice or a view on a collection.
     [..] -> And this is a dynamic array an array that grows in size
-            with distinct three fields.
+            with distinct three fields(items, count, capacity).
 
 Things to note is that there is a notion of allocators so where every you
 see an allocator.some_func() just be aware of the fact that the it is

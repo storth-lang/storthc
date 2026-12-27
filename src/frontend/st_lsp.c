@@ -41,6 +41,8 @@
 #define ST_LSP_MAX_MESSAGE (64u << 20)
 #define ST_LSP_TIMEOUT_SECONDS 10
 #define ST_LSP_MAX_HOVER_LINES 40
+#define ST_LSP_MAX_SOURCES 4096
+#define ST_LSP_MAX_DEPTH 8
 
 typedef enum {
     ST_JSON_NULL,
@@ -89,6 +91,7 @@ typedef struct {
 typedef struct {
     ST_arena_t *arena, *msg;
     ST_strings_t import_dirs;
+    ST_string_t workspace;
     ST_lsp_docs_t docs;
     int out_fd;
     b8 running, shutdown;
@@ -106,6 +109,7 @@ typedef struct {
     ST_srcmap_t srcs;
     ST_program_t prog;
     ST_decls_t imports;
+    ST_sema_t *sema;
 } ST_lsp_unit_t;
 
 typedef struct {
@@ -580,19 +584,52 @@ static void ST_lsp_overlays(ST_lsp_t *ls, ST_lsp_doc_t *main_doc, ST_string_t ma
     ST_set_overlays(ov);
 }
 
+static b8 ST_lsp_same_path(ST_string_t x, ST_string_t y) {
+#ifdef _WIN32
+    if (x.len != y.len)
+        return 0;
+    for (u32 i = 0; i < x.len; i++) {
+        u8 l = x.data[i] == '/' ? '\\' : x.data[i], r = y.data[i] == '/' ? '\\' : y.data[i];
+        if (l >= 'A' && l <= 'Z')
+            l += 32;
+        if (r >= 'A' && r <= 'Z')
+            r += 32;
+        if (l != r)
+            return 0;
+    }
+    return 1;
+#else
+    return ST_string_eq(x, y);
+#endif
+}
+
+static u32 ST_lsp_dir_len(ST_string_t path) {
+    u32 n = path.len;
+    while (n && path.data[n - 1] != '/' && path.data[n - 1] != '\\')
+        n--;
+    return n;
+}
+
+static ST_string_t ST_lsp_join(ST_arena_t *a, ST_string_t head, ST_string_t tail) {
+    ST_sb_t sb = {0};
+    ST_lsp_put(a, &sb, head.data, head.len);
+    ST_lsp_put(a, &sb, tail.data, tail.len);
+    ST_da_append_arena(a, &sb, (u8)0);
+    return (ST_string_t){.data = sb.items, .len = sb.count - 1};
+}
+
 static b8 ST_lsp_loads(ST_arena_t *a, ST_string_t file, ST_string_t src, ST_string_t target) {
-    u32 dir = file.len;
-    while (dir && file.data[dir - 1] != '/' && file.data[dir - 1] != '\\')
-        dir -= 1;
-    for (u32 i = 0; i + 5 < src.len; i++) {
+    ST_string_t directive = ST_lsp_lit(ST_directive_names[ST_dload]);
+    ST_string_t dir = {.data = file.data, .len = ST_lsp_dir_len(file)};
+    for (u32 i = 0; i + directive.len < src.len; i++) {
         if (src.data[i] == '/' && src.data[i + 1] == '/') {
             while (i < src.len && src.data[i] != '\n')
                 i++;
             continue;
         }
-        if (memcmp(src.data + i, "#load", 5) != 0)
+        if (memcmp(src.data + i, directive.data, directive.len) != 0)
             continue;
-        u32 at = i + 5;
+        u32 at = i + directive.len;
         while (at < src.len && (src.data[at] == ' ' || src.data[at] == '\t'))
             at++;
         if (at >= src.len || src.data[at] != '"')
@@ -600,51 +637,96 @@ static b8 ST_lsp_loads(ST_arena_t *a, ST_string_t file, ST_string_t src, ST_stri
         u32 end = ++at;
         while (end < src.len && src.data[end] != '"' && src.data[end] != '\n')
             end++;
-        ST_sb_t path = {0};
-        ST_lsp_put(a, &path, file.data, dir);
-        ST_lsp_put(a, &path, src.data + at, end - at);
-        ST_da_append_arena(a, &path, (u8)0);
-        if (ST_string_eq(ST_abs_path(a, (char *)path.items), target))
+        ST_string_t name = ST_lsp_join(a, (ST_string_t){.data = src.data + at, .len = end - at},
+                                       (ST_string_t){0});
+        ST_string_t head = dir;
+        if (ST_path_is_absolute((const char *)name.data))
+            head.len = 0;
+        ST_string_t full = ST_lsp_join(a, head, name);
+        if (ST_lsp_same_path(ST_abs_path(a, (const char *)full.data), target))
             return 1;
     }
     return 0;
 }
 
-static ST_string_t ST_lsp_loader(ST_arena_t *a, ST_string_t target) {
-    u32 len = target.len;
-    for (u32 up = 0; up < 3; up++) {
-        while (len && target.data[len - 1] != '/' && target.data[len - 1] != '\\')
-            len -= 1;
-        if (len < 2)
-            break;
-        len -= 1;
-        ST_sb_t pattern = {0};
-        ST_lsp_put(a, &pattern, target.data, len);
-        ST_lsp_put(a, &pattern, "/*.st", 6);
-        ST_glob_t g = {0};
-        if (!ST_glob((char *)pattern.items, &g))
+typedef struct {
+    ST_string_t path, src;
+} ST_lsp_source_t;
+
+typedef struct {
+    ST_lsp_source_t *items;
+    u32 count, capacity;
+    ST_ht_t seen;
+} ST_lsp_sources_t;
+
+static void ST_lsp_scan(ST_arena_t *a, ST_lsp_sources_t *out, ST_string_t dir, u32 depth) {
+    ST_string_t pattern = ST_lsp_join(a, dir, ST_lsp_lit("/*"));
+    ST_glob_t g = {0};
+    if (!ST_glob((const char *)pattern.data, &g))
+        return;
+    for (u32 i = 0; i < g.gl_pathc && out->count < ST_LSP_MAX_SOURCES; i++) {
+        ST_string_t entry = ST_cstr_to_str((char *)g.gl_pathv[i]);
+        u32 base = ST_lsp_dir_len(entry);
+        if (base < entry.len && entry.data[base] == '.')
             continue;
-        ST_string_t found = {0};
-        for (u32 i = 0; !found.len && i < g.gl_pathc; i++) {
-            ST_string_t file = ST_lsp_copy(a, ST_abs_path(a, g.gl_pathv[i]));
-            ST_string_t src;
-            if (!ST_string_eq(file, target) && ST_read_entire_file(a, &src, (char *)file.data) &&
-                ST_lsp_loads(a, file, src, target))
-                found = file;
+        if (ST_is_dir(g.gl_pathv[i])) {
+            if (depth)
+                ST_lsp_scan(a, out, ST_lsp_copy(a, entry), depth - 1);
+            continue;
         }
-        ST_glob_free(&g);
-        if (found.len)
-            return found;
+        if (entry.len < 3 || memcmp(entry.data + entry.len - 3, ".st", 3) != 0)
+            continue;
+        ST_lsp_source_t file = {.path = ST_lsp_copy(a, ST_abs_path(a, g.gl_pathv[i]))};
+        ST_ht_generic_t key = {.tag = file.path.data, .size = file.path.len};
+        if (ST_ht_get(&out->seen, key).tag ||
+            !ST_read_entire_file(a, &file.src, (const char *)file.path.data))
+            continue;
+        ST_ht_generic_t *stored = ST_arena_push(a, sizeof(*stored));
+        *stored = key;
+        ST_ht_set(&out->seen, stored, (ST_ht_generic_t){.tag = (void *)1});
+        ST_da_append_arena(a, out, file);
     }
-    return (ST_string_t){0};
+    ST_glob_free(&g);
 }
 
-static ST_string_t ST_lsp_root(ST_arena_t *a, ST_string_t path) {
-    for (u32 depth = 0; depth < 8; depth++) {
-        ST_string_t loader = ST_lsp_loader(a, path);
-        if (!loader.len)
+static u32 ST_lsp_shared(ST_string_t x, ST_string_t y) {
+    u32 n = 0;
+    while (n < x.len && n < y.len && x.data[n] == y.data[n])
+        n++;
+    return n;
+}
+
+static ST_string_t ST_lsp_root(ST_lsp_t *ls, ST_string_t path) {
+    ST_arena_t *a = ls->msg;
+    ST_lsp_sources_t files = {0};
+    ST_ht_init(a, &files.seen, 256);
+    u32 len = ST_lsp_dir_len(path);
+    for (u32 up = 0; up < 3 && len > 1; up++) {
+        ST_string_t dir = ST_lsp_join(a, (ST_string_t){.data = path.data, .len = len - 1},
+                                      (ST_string_t){0});
+        ST_lsp_scan(a, &files, dir, 0);
+        len = ST_lsp_dir_len(dir);
+    }
+    if (ls->workspace.len)
+        ST_lsp_scan(a, &files, ls->workspace, ST_LSP_MAX_DEPTH);
+
+    for (u32 depth = 0; depth < ST_LSP_MAX_DEPTH; depth++) {
+        ST_lsp_source_t *best = NULL;
+        u32 score = 0;
+        for (u32 i = 0; i < files.count; i++) {
+            ST_lsp_source_t *file = &files.items[i];
+            if (ST_lsp_same_path(file->path, path) ||
+                !ST_lsp_loads(a, file->path, file->src, path))
+                continue;
+            u32 shared = ST_lsp_shared(file->path, path);
+            if (!best || shared > score) {
+                best = file;
+                score = shared;
+            }
+        }
+        if (!best)
             break;
-        path = loader;
+        path = best->path;
     }
     return path;
 }
@@ -656,7 +738,7 @@ static b8 ST_lsp_analyze(ST_lsp_t *ls, ST_lsp_doc_t *doc, ST_string_t text, ST_l
     ST_lsp_overlays(ls, doc, text);
     ST_srcmap_init(a, &u->srcs);
 
-    ST_string_t root = ST_lsp_root(a, doc->path);
+    ST_string_t root = ST_lsp_root(ls, doc->path);
     ST_tokens_t tokens;
     if (!ST_load_file(a, root, &u->srcs, &tokens))
         return 0;
@@ -680,6 +762,7 @@ static b8 ST_lsp_analyze(ST_lsp_t *ls, ST_lsp_doc_t *doc, ST_string_t text, ST_l
 
     ST_sema_t *sema = ST_arena_push_zeroed(a, sizeof(*sema));
     ST_sema_opts_t opts = {.no_entry = 1};
+    u->sema = sema;
     return ST_sema_run_ex(a, &u->prog, src, root, &u->srcs, sema, &opts);
 }
 
@@ -1045,8 +1128,11 @@ static ST_lsp_type_t ST_lsp_from_te(ST_lsp_unit_t *u, ST_tyexpr_t *te, ST_decl_t
         t.ty = te->resolved;
         return t;
     }
-    while (te->kind == ST_TE_PTR && te->inner)
+    u32 pointers = 0;
+    while (te->kind == ST_TE_PTR && te->inner) {
         te = te->inner;
+        pointers++;
+    }
     ST_string_t name = te->name;
     if (fn && ST_string_eq_cstr(name, "Self"))
         for (u32 i = fn->name.len; i >= 3; i--)
@@ -1056,6 +1142,14 @@ static ST_lsp_type_t ST_lsp_from_te(ST_lsp_unit_t *u, ST_tyexpr_t *te, ST_decl_t
             }
     if (name.len)
         t.decl = ST_lsp_find_decl(u, name);
+    if (!t.decl && u->sema && name.len) {
+        if (ST_string_eq_cstr(name, ST_NAME_TYPE_INFO))
+            t.ty = u->sema->type_info_ty;
+        else if (ST_string_eq_cstr(name, ST_NAME_MEMBER_INFO))
+            t.ty = u->sema->member_info_ty;
+        for (u32 i = 0; t.ty && i < pointers; i++)
+            t.ty = ST_ty_ptr(&u->sema->tys, t.ty);
+    }
     return t;
 }
 
@@ -1292,24 +1386,281 @@ static ST_string_t ST_lsp_snippet(ST_string_t src, ST_decl_t *d) {
     return (ST_string_t){.data = first.data, .len = (u32)(p - first.data)};
 }
 
-static void ST_lsp_hover_reply(ST_lsp_t *ls, ST_string_t id, ST_string_t code) {
-    ST_sb_t value = {0}, sb = {0};
-    ST_lsp_puts(ls->msg, &value, "```storth\n");
-    ST_lsp_put(ls->msg, &value, code.data, code.len);
-    ST_lsp_puts(ls->msg, &value, "\n```");
+static void ST_lsp_markdown_reply(ST_lsp_t *ls, ST_string_t id, ST_sb_t *value) {
+    ST_sb_t sb = {0};
     ST_lsp_puts(ls->msg, &sb, "{\"contents\":{\"kind\":\"markdown\",\"value\":");
-    ST_lsp_str(ls->msg, &sb, (ST_string_t){.data = value.items, .len = value.count});
+    ST_lsp_str(ls->msg, &sb, (ST_string_t){.data = value->items, .len = value->count});
     ST_lsp_puts(ls->msg, &sb, "}}");
     ST_lsp_reply(ls, id, (char *)sb.items, sb.count);
 }
 
+static void ST_lsp_hover_reply(ST_lsp_t *ls, ST_string_t id, ST_string_t code) {
+    ST_sb_t value = {0};
+    ST_lsp_puts(ls->msg, &value, "```storth\n");
+    ST_lsp_put(ls->msg, &value, code.data, code.len);
+    ST_lsp_puts(ls->msg, &value, "\n```");
+    ST_lsp_markdown_reply(ls, id, &value);
+}
+
+typedef struct {
+    ST_string_t typed, value;
+    u32 value_from, value_to, at;
+    b8 import;
+} ST_lsp_directive_t;
+
+static b8 ST_lsp_directive(ST_string_t line, u32 at, ST_lsp_directive_t *out) {
+    u32 i = 0;
+    while (i < line.len && (line.data[i] == ' ' || line.data[i] == '\t'))
+        i++;
+    ST_string_t rest = {.data = line.data + i, .len = line.len - i};
+    ST_string_t import_name = ST_lsp_lit(ST_directive_names[ST_dimport]);
+    ST_string_t load_name = ST_lsp_lit(ST_directive_names[ST_dload]);
+    b8 import = 0;
+    if (rest.len >= import_name.len && memcmp(rest.data, import_name.data, import_name.len) == 0) {
+        import = 1;
+        i += import_name.len;
+    } else if (rest.len >= load_name.len &&
+               memcmp(rest.data, load_name.data, load_name.len) == 0) {
+        i += load_name.len;
+    } else {
+        return 0;
+    }
+    while (i < line.len && (line.data[i] == ' ' || line.data[i] == '\t'))
+        i++;
+    if (i >= line.len || line.data[i] != '"')
+        return 0;
+    u32 from = ++i;
+    while (i < line.len && line.data[i] != '"' && line.data[i] != '\r')
+        i++;
+    if (at < from || at > i)
+        return 0;
+    *out = (ST_lsp_directive_t){
+        .typed = {.data = line.data + from, .len = at - from},
+        .value = {.data = line.data + from, .len = i - from},
+        .value_from = from,
+        .value_to = i,
+        .at = at,
+        .import = import,
+    };
+    return 1;
+}
+
+static ST_strings_t ST_lsp_module_dirs(ST_lsp_t *ls, ST_string_t path) {
+    ST_string_t root = ST_lsp_root(ls, path);
+    u32 len = ST_lsp_dir_len(root);
+    ST_string_t dir = {.data = root.data, .len = len ? len - 1 : 0};
+    if (!dir.len)
+        dir = ST_lsp_lit(".");
+    return ST_modules_search_dirs(ls->msg, dir, ST_modules_sibling_root(root), &ls->import_dirs);
+}
+
+static b8 ST_lsp_target(ST_lsp_t *ls, ST_string_t path, ST_string_t name, b8 import,
+                        ST_string_t *out) {
+    if (!name.len)
+        return 0;
+    if (import) {
+        ST_strings_t dirs = ST_lsp_module_dirs(ls, path);
+        return ST_modules_find(ls->msg, &dirs, name, out);
+    }
+    ST_string_t head = {.data = path.data, .len = ST_lsp_dir_len(path)};
+    ST_string_t terminated = ST_lsp_join(ls->msg, name, (ST_string_t){0});
+    if (ST_path_is_absolute((const char *)terminated.data))
+        head.len = 0;
+    ST_string_t full = ST_lsp_join(ls->msg, head, name);
+    if (ST_access_file((const char *)full.data) != 0 || ST_is_dir((const char *)full.data))
+        return 0;
+    *out = ST_lsp_copy(ls->msg, ST_abs_path(ls->msg, (const char *)full.data));
+    return 1;
+}
+
+static void ST_lsp_open_file(ST_lsp_t *ls, ST_string_t id, ST_string_t file, b8 hover) {
+    if (hover) {
+        ST_lsp_hover_reply(ls, id, ST_lsp_copy(ls->msg, file));
+        return;
+    }
+    ST_sb_t sb = {0};
+    ST_lsp_puts(ls->msg, &sb, "{\"uri\":");
+    ST_lsp_uri(ls->msg, &sb, file);
+    ST_lsp_puts(ls->msg, &sb,
+                ",\"range\":{\"start\":{\"line\":0,\"character\":0},"
+                "\"end\":{\"line\":0,\"character\":0}}}");
+    ST_lsp_reply(ls, id, (char *)sb.items, sb.count);
+}
+
+static void ST_lsp_path_item(ST_lsp_items_t *items, ST_string_t label, int kind, u32 line,
+                             u32 from, u32 to) {
+    ST_ht_generic_t key = {.tag = label.data, .size = label.len};
+    if (!label.len || ST_ht_get(&items->seen, key).tag)
+        return;
+    ST_ht_generic_t *stored = ST_arena_push(items->arena, sizeof(*stored));
+    *stored = key;
+    ST_ht_set(&items->seen, stored, (ST_ht_generic_t){.tag = (void *)1});
+    if (items->count++)
+        ST_lsp_puts(items->arena, items->out, ",");
+    ST_lsp_puts(items->arena, items->out, "{\"label\":");
+    ST_lsp_str(items->arena, items->out, label);
+    ST_lsp_fmt(items->arena, items->out,
+               ",\"kind\":%d,\"textEdit\":{\"range\":{\"start\":{\"line\":%u,\"character\":%u},"
+               "\"end\":{\"line\":%u,\"character\":%u}},\"newText\":",
+               kind, line, from, line, to);
+    ST_lsp_str(items->arena, items->out, label);
+    ST_lsp_puts(items->arena, items->out, "}}");
+}
+
+static void ST_lsp_complete_directive(ST_lsp_t *ls, ST_lsp_query_t *q, ST_string_t line,
+                                      ST_lsp_directive_t *d, ST_lsp_items_t *items) {
+    u32 skip = d->import ? 0 : ST_lsp_dir_len(d->typed);
+    u32 from = ST_lsp_utf16(line, d->value_from + skip);
+    u32 to = ST_lsp_utf16(line, d->at);
+
+    ST_strings_t dirs = {0};
+    if (d->import) {
+        dirs = ST_lsp_module_dirs(ls, q->doc->path);
+    } else {
+        ST_string_t typed_dir = {.data = d->typed.data, .len = skip};
+        ST_string_t terminated = ST_lsp_join(ls->msg, typed_dir, (ST_string_t){0});
+        ST_string_t head = {.data = q->doc->path.data, .len = ST_lsp_dir_len(q->doc->path)};
+        if (ST_path_is_absolute((const char *)terminated.data))
+            head.len = 0;
+        ST_string_t dir = ST_lsp_join(ls->msg, head, typed_dir);
+        ST_da_append_arena(ls->msg, &dirs, dir);
+    }
+
+    for (u32 i = 0; i < dirs.count; i++) {
+        ST_string_t pattern =
+            ST_lsp_join(ls->msg, dirs.items[i], ST_lsp_lit(d->import ? "/*" : "*"));
+        ST_glob_t g = {0};
+        if (!ST_glob((const char *)pattern.data, &g))
+            continue;
+        for (u32 k = 0; k < g.gl_pathc; k++) {
+            ST_string_t full = ST_cstr_to_str((char *)g.gl_pathv[k]);
+            u32 base = ST_lsp_dir_len(full);
+            ST_string_t name =
+                ST_lsp_copy(ls->msg, (ST_string_t){.data = full.data + base, .len = full.len - base});
+            if (d->import) {
+                ST_string_t module = ST_lsp_join(ls->msg, full, ST_lsp_lit("/module.st"));
+                if (ST_access_file((const char *)module.data) == 0)
+                    ST_lsp_path_item(items, name, 9, q->line, from, to);
+            } else if (ST_is_dir(g.gl_pathv[k])) {
+                ST_lsp_path_item(items, name, 19, q->line, from, to);
+            } else if (name.len > 3 && memcmp(name.data + name.len - 3, ".st", 3) == 0 &&
+                       !ST_string_eq(ST_abs_path(ls->msg, g.gl_pathv[k]), q->doc->path)) {
+                ST_lsp_path_item(items, name, 17, q->line, from, to);
+            }
+        }
+        ST_glob_free(&g);
+    }
+}
+
+static b8 ST_lsp_after_hash(ST_string_t line, u32 at) {
+    while (at && ST_lsp_ident_char(line.data[at - 1]))
+        at--;
+    return at && line.data[at - 1] == '#';
+}
+
+static b8 ST_lsp_builtin_hover(ST_lsp_t *ls, ST_string_t id, ST_string_t word) {
+    u32 prim = ST_TYPE_COUNT;
+    for (u32 i = 0; i < ST_TYPE_COUNT; i++)
+        if (ST_string_eq_cstr(word, ST_type_names[i]))
+            prim = i;
+    b8 type_info = ST_string_eq_cstr(word, ST_NAME_TYPE_INFO);
+    b8 member_info = ST_string_eq_cstr(word, ST_NAME_MEMBER_INFO);
+    if (prim == ST_TYPE_COUNT && !type_info && !member_info)
+        return 0;
+
+    ST_arena_t *a = ls->msg;
+    ST_program_t empty = {0};
+    ST_srcmap_t srcs;
+    ST_srcmap_init(a, &srcs);
+    ST_sema_t *sema = ST_arena_push_zeroed(a, sizeof(*sema));
+    ST_sema_opts_t opts = {.no_entry = 1};
+    ST_sema_run_ex(a, &empty, (ST_string_t){0}, ST_lsp_lit("builtin"), &srcs, sema, &opts);
+    ST_ty_t *t = type_info     ? sema->type_info_ty
+                 : member_info ? sema->member_info_ty
+                               : sema->tys.prim[prim];
+    if (!t)
+        return 0;
+
+    ST_sb_t value = {0};
+    ST_lsp_puts(a, &value, "```storth\n");
+    if (t->fields.count) {
+        if (prim == ST_tstring || prim == ST_tany)
+            ST_lsp_fmt(a, &value, ST_sv_fmt, ST_sv_args(word));
+        else
+            ST_lsp_fmt(a, &value, "struct " ST_sv_fmt, ST_sv_args(word));
+        ST_lsp_puts(a, &value, " {\n");
+        for (u32 i = 0; i < t->fields.count; i++) {
+            ST_ty_field_t *f = &t->fields.items[i];
+            ST_lsp_fmt(a, &value, "    " ST_sv_fmt ": %s;\n", ST_sv_args(f->name),
+                       ST_ty_cstr(a, f->ty));
+        }
+        ST_lsp_puts(a, &value, "}\n```\n");
+    } else {
+        ST_lsp_fmt(a, &value, ST_sv_fmt "\n```\n", ST_sv_args(word));
+    }
+
+    if (t->kind == ST_TY_INT) {
+        u64 max = t->width >= 64 ? UINT64_MAX : (((u64)1 << t->width) - 1);
+        if (t->is_signed) {
+            max >>= 1;
+            ST_lsp_fmt(a, &value, "Signed %u bit integer, range -%llu to %llu.\n\n", t->width,
+                       (unsigned long long)max + 1, (unsigned long long)max);
+        } else {
+            ST_lsp_fmt(a, &value, "Unsigned %u bit integer, range 0 to %llu.\n\n", t->width,
+                       (unsigned long long)max);
+        }
+    } else if (t->kind == ST_TY_FLOAT) {
+        ST_lsp_fmt(a, &value, "%u bit IEEE 754 floating point.\n\n", t->width);
+    } else if (t->kind == ST_TY_BOOL) {
+        ST_lsp_puts(a, &value, "Boolean, `true` or `false`.\n\n");
+    } else if (t->kind == ST_TY_CHAR) {
+        ST_lsp_puts(a, &value, "Single byte character.\n\n");
+    } else if (t->kind == ST_TY_VOID) {
+        ST_lsp_puts(a, &value, "No value.\n\n");
+    }
+    ST_lsp_fmt(a, &value, "Size %u %s, align %u.", t->size, t->size == 1 ? "byte" : "bytes",
+               t->align);
+
+    for (u32 i = 0; i < t->fields.count; i++) {
+        ST_ty_field_t *f = &t->fields.items[i];
+        ST_lsp_fmt(a, &value, "%s`" ST_sv_fmt "` %u", i ? ", " : "\n\nByte offsets: ",
+                   ST_sv_args(f->name), f->offset);
+    }
+    ST_lsp_markdown_reply(ls, id, &value);
+    return 1;
+}
+
 static void ST_lsp_resolve(ST_lsp_t *ls, ST_lsp_query_t *q, b8 hover) {
+    ST_string_t raw = ST_lsp_line(q->doc->text, q->line);
+    ST_lsp_directive_t directive;
+    if (ST_lsp_directive(raw, ST_lsp_byte(raw, q->character), &directive)) {
+        ST_string_t file;
+        if (ST_lsp_target(ls, q->doc->path, directive.value, directive.import, &file))
+            ST_lsp_open_file(ls, q->id, file, hover);
+        else
+            ST_lsp_reply_cstr(ls, q->id, "null");
+        return;
+    }
+
+    ST_lsp_cursor_t c = ST_lsp_cursor(q->doc->text, q->line, q->character);
+    if (hover && !c.dot && c.word.len && ST_lsp_builtin_hover(ls, q->id, c.word))
+        return;
+
     ST_lsp_unit_t u;
     ST_lsp_analyze(ls, q->doc, q->doc->text, ST_LSP_TYPED, &u);
-    ST_lsp_cursor_t c = ST_lsp_cursor(q->doc->text, q->line, q->character);
     if (!c.word.len) {
         ST_lsp_reply_cstr(ls, q->id, "null");
         return;
+    }
+
+    ST_string_t module = c.dot ? (ST_string_t){0} : ST_lsp_module_of(&u, c.word);
+    ST_string_t cursor_line = ST_lsp_line(q->doc->text, q->line);
+    if (module.len && c.to < cursor_line.len && cursor_line.data[c.to] == '.') {
+        ST_string_t file;
+        if (ST_lsp_target(ls, q->doc->path, module, 1, &file)) {
+            ST_lsp_open_file(ls, q->id, file, hover);
+            return;
+        }
     }
 
     ST_decl_t *found = NULL;
@@ -1363,6 +1714,11 @@ static void ST_lsp_resolve(ST_lsp_t *ls, ST_lsp_query_t *q, b8 hover) {
 
     if (!found)
         found = ST_lsp_find_decl(&u, c.word);
+    ST_string_t file;
+    if (!found && module.len && ST_lsp_target(ls, q->doc->path, module, 1, &file)) {
+        ST_lsp_open_file(ls, q->id, file, hover);
+        return;
+    }
     if (!found || !found->file.len) {
         ST_lsp_reply_cstr(ls, q->id, "null");
         return;
@@ -1519,10 +1875,12 @@ static void ST_lsp_members(ST_lsp_t *ls, ST_lsp_unit_t *u, ST_lsp_cursor_t *c,
     ST_lsp_type_t t = ST_lsp_chain(ls, u, c, &prefix);
     for (u32 i = 0; t.ty && i < t.ty->fields.count; i++)
         ST_lsp_item(items, t.ty->fields.items[i].name, 5);
-    if ((t.ty && (t.ty->kind == ST_TY_STRING || t.ty->kind == ST_TY_ARRAY)) ||
-        (!t.ty && t.te && t.te->kind == ST_TE_NAME && ST_string_eq_cstr(t.te->name, "string"))) {
-        ST_lsp_item(items, ST_lsp_lit("len"), 5);
-        ST_lsp_item(items, ST_lsp_lit("ptr"), 5);
+    b8 untyped_string = !t.ty && t.te && t.te->kind == ST_TE_NAME &&
+                        ST_string_eq_cstr(t.te->name, ST_type_names[ST_tstring]);
+    if (u->sema && (untyped_string || (t.ty && t.ty->kind == ST_TY_ARRAY))) {
+        ST_ty_t *text = u->sema->tys.prim[ST_tstring];
+        for (u32 i = 0; i < text->fields.count; i++)
+            ST_lsp_item(items, text->fields.items[i].name, 5);
     }
     if (t.decl) {
         ST_lsp_variants(items, t.decl);
@@ -1540,6 +1898,26 @@ static void ST_lsp_members(ST_lsp_t *ls, ST_lsp_unit_t *u, ST_lsp_cursor_t *c,
 
 static void ST_lsp_completion_job(ST_lsp_t *ls, void *ctx) {
     ST_lsp_query_t *q = ctx;
+    ST_string_t raw = ST_lsp_line(q->doc->text, q->line);
+    u32 at = ST_lsp_byte(raw, q->character);
+    ST_lsp_directive_t directive;
+    b8 in_path = ST_lsp_directive(raw, at, &directive);
+    if (in_path || ST_lsp_after_hash(raw, at)) {
+        ST_sb_t list = {0};
+        ST_lsp_items_t found = {.arena = ls->msg, .out = &list};
+        ST_ht_init(ls->msg, &found.seen, 64);
+        ST_lsp_puts(ls->msg, &list, "[");
+        if (in_path) {
+            ST_lsp_complete_directive(ls, q, raw, &directive, &found);
+        } else {
+            for (u32 i = 0; i < ST_DIRECTIVE_COUNT; i++)
+                if (i != ST_dscope_push && i != ST_dscope_pop)
+                    ST_lsp_item(&found, ST_lsp_lit(ST_directive_names[i] + 1), 14);
+        }
+        ST_lsp_puts(ls->msg, &list, "]");
+        ST_lsp_reply(ls, q->id, (char *)list.items, list.count);
+        return;
+    }
     ST_string_t text = ST_lsp_copy(ls->msg, q->doc->text);
     ST_string_t line = ST_lsp_line(text, q->line);
     ST_lsp_cursor_t c = ST_lsp_cursor(q->doc->text, q->line, q->character);
@@ -1588,6 +1966,8 @@ static void ST_lsp_completion_job(ST_lsp_t *ls, void *ctx) {
             ST_lsp_item(&items, ST_lsp_lit(ST_keyword_names[i]), 14);
         for (u32 i = 0; i < ST_TYPE_COUNT; i++)
             ST_lsp_item(&items, ST_lsp_lit(ST_type_names[i]), 7);
+        ST_lsp_item(&items, ST_lsp_lit(ST_NAME_TYPE_INFO), 22);
+        ST_lsp_item(&items, ST_lsp_lit(ST_NAME_MEMBER_INFO), 22);
     }
 
     ST_lsp_puts(ls->msg, &sb, "]");
@@ -1657,10 +2037,18 @@ static void ST_lsp_query(ST_lsp_t *ls, ST_lsp_msg_t *msg, ST_lsp_job_t job) {
 }
 
 static void ST_lsp_on_initialize(ST_lsp_t *ls, ST_lsp_msg_t *msg) {
+    ST_string_t uri = ST_json_get_str(&msg->json, "params.rootUri");
+    if (uri.len) {
+        ST_string_t path = ST_lsp_uri_to_path(ls->msg, uri);
+        ST_string_t kept = {.data = ST_arena_push_zeroed(ls->arena, (u64)path.len + 1),
+                            .len = path.len};
+        memcpy(kept.data, path.data, path.len);
+        ls->workspace = kept;
+    }
     ST_lsp_reply_cstr(ls, msg->id,
                       "{\"capabilities\":{"
                       "\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},"
-                      "\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
+                      "\"completionProvider\":{\"triggerCharacters\":[\".\",\"#\",\"\\\"\",\"/\"]},"
                       "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},"
                       "\"hoverProvider\":true,"
                       "\"definitionProvider\":true,"

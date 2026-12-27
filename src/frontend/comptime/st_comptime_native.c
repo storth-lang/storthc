@@ -36,7 +36,8 @@ static u64 ST_ct_fnv1a(const char *data, size_t len) {
 
 static u32 st_ct_temp_dir(char *out, u32 cap) {
 #ifdef _WIN32
-    DWORD n = GetTempPathA(cap, out);
+    CreateDirectoryA(".build", NULL);
+    DWORD n = GetFullPathNameA(".build\\", cap, out, NULL);
     if (n == 0 || n >= cap) {
         out[0] = '.';
         out[1] = '\\';
