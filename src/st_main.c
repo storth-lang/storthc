@@ -1014,8 +1014,7 @@ int main(int argc, char **argv) {
 
     command_t *lsp = cli_command(root, "lsp", "Run the language server over stdin/stdout");
     cli_create_flag_strings(lsp, "import_dir", import_dir_desc, &import_dirs);
-
-    command_t *bind = cli_command(root, "bind", "Transpile a C file into stroth file");
+    command_t *bind = cli_command(root, "bind", "Transpile a C file into storth file");
 
 #ifdef ST_BIND_GENERATOR
     char *src_bind  = NULL;
