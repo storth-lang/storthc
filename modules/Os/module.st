@@ -5,9 +5,18 @@
 #load "mman.st";
 #load "epoll.st";
 #load "errno.st";
+#load "stat.st";
 
 fn map_errno_value(e: i32) -> string {
     c_strerr := strerror(e);
+    return string {
+        ptr = c_strerr,
+        len = strlen(c_strerr),
+    };
+}
+
+fn errno() -> string {
+    c_strerr := strerror(*__errno_location());
     return string {
         ptr = c_strerr,
         len = strlen(c_strerr),

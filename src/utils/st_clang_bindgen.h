@@ -366,7 +366,6 @@ static hset_t g_needed_types;
 static hset_t g_opaque_types;
 static hset_t g_emitted_types;
 static hset_t g_record_index;
-static hset_t g_consts;       /* name -> integer value (enum constants, macros) */
 static hset_t g_macro_names;
 static hset_t g_typedef_index; /* typedef-of-anonymous-record/enum name -> typedef cursor */
 static hset_t g_scope_cache;   /* file path -> in scope? */
@@ -374,21 +373,6 @@ static int g_deep;
 static const char *g_incl[32];
 static const char *g_excl[32];
 static int g_n_incl, g_n_excl;
-
-static void const_add(const char *name, long long v) {
-    hset_add(&g_consts, name, clang_getNullCursor());
-    hset_find_slot(g_consts.slots, g_consts.cap, name)->ival = v;
-}
-
-static int const_get(const char *name, long long *v) {
-    if (!g_consts.cap)
-        return 0;
-    hset_entry_t *e = hset_find_slot(g_consts.slots, g_consts.cap, name);
-    if (!e->used)
-        return 0;
-    *v = e->ival;
-    return 1;
-}
 
 static int map_pointee_or_fn(CXType pointee, sb_t *out) {
     if (pointee.kind == CXType_FunctionProto || pointee.kind == CXType_FunctionNoProto) {
@@ -2089,7 +2073,6 @@ static void emit_enum(CXCursor d, const char *name, sb_t *out) {
     sb_append(out, " {\n");
 
     for (unsigned i = 0; i < n; i++) {
-        const_add(names[i], vals[i]);
         const char *vn = safe_ident(names[i] + strip);
 
         /* storth rejects two variants with the same value; keep aliases as comments */
@@ -2301,351 +2284,403 @@ static void emit_typedef(CXCursor d, sb_t *out) {
 }
 
 
-/* #define NAME <constant>  ->  NAME :: <value>; */
-
-typedef struct {
-    const char **t;
-    unsigned n, pos;
-    int err;
-} mx_t;
-
-static int mx_is(mx_t *m, const char *s) {
-    return m->pos < m->n && !strcmp(m->t[m->pos], s);
-}
-
-static long long mx_int_literal(const char *s, int *ok) {
-    char buf[80];
-    size_t len = strlen(s);
-    *ok = 0;
-    if (!len || len >= sizeof(buf))
-        return 0;
-    memcpy(buf, s, len + 1);
-    while (len && strchr("uUlL", buf[len - 1]))
-        buf[--len] = 0;
-    if (!len)
-        return 0;
-    char *end;
-    unsigned long long v;
-    if (len > 2 && buf[0] == '0' && (buf[1] == 'b' || buf[1] == 'B'))
-        v = strtoull(buf + 2, &end, 2);
-    else
-        v = strtoull(buf, &end, 0);
-    *ok = *end == 0;
-    return (long long)v;
-}
-
-static long long mx_char_literal(const char *s, int *ok) {
-    size_t len = strlen(s);
-    *ok = 0;
-    if (len < 3 || s[0] != '\'' || s[len - 1] != '\'')
-        return 0;
-    if (s[1] != '\\') {
-        *ok = len == 3;
-        return (unsigned char)s[1];
-    }
-    *ok = 1;
-    switch (s[2]) {
-        case 'n': return 10;
-        case 't': return 9;
-        case 'r': return 13;
-        case 'a': return 7;
-        case 'b': return 8;
-        case 'f': return 12;
-        case 'v': return 11;
-        case '\\': return '\\';
-        case '\'': return '\'';
-        case '"': return '"';
-        case 'x': return strtol(s + 3, NULL, 16);
-        default:
-            if (s[2] >= '0' && s[2] <= '7')
-                return strtol(s + 2, NULL, 8);
-    }
-    *ok = 0;
+static int mx_prec_ok(const char *op) {
+    static const char *const ops[] = {"+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^",
+                                      "&&", "||", "==", "!=", "<", ">", "<=", ">=", NULL};
+    for (int i = 0; ops[i]; i++)
+        if (!strcmp(op, ops[i]))
+            return 1;
     return 0;
 }
 
-static int mx_prec(const char *op) {
-    if (!strcmp(op, "|")) return 1;
-    if (!strcmp(op, "^")) return 2;
-    if (!strcmp(op, "&")) return 3;
-    if (!strcmp(op, "<<") || !strcmp(op, ">>")) return 4;
-    if (!strcmp(op, "+") || !strcmp(op, "-")) return 5;
-    if (!strcmp(op, "*") || !strcmp(op, "/") || !strcmp(op, "%")) return 6;
-    return 0;
-}
+/*
+ * Macros.  We do not evaluate them ourselves: every macro is collected while
+ * visiting, then used once in a generated "probe" translation unit so that
+ * clang does the (arbitrarily deep) expansion.
+ *   object-like    ->  NAME :: value;
+ *   function-like  ->  fn NAME(a: $A) -> i64|bool { ... }
+ */
+static cursors_t g_obj_macros;
+static cursors_t g_fn_macros;
+static hset_t g_unbalanced;   /* macros that would derail the probe's parser */
+static hset_t g_fn_names;     /* real functions win over same-named macros */
 
-static long long mx_binary(mx_t *m, int minprec);
-
-static long long mx_unary(mx_t *m) {
-    if (m->pos >= m->n) {
-        m->err = 1;
-        return 0;
-    }
-    const char *t = m->t[m->pos];
-    if (!strcmp(t, "-")) {
-        m->pos++;
-        return (long long)(0ULL - (unsigned long long)mx_unary(m));
-    }
-    if (!strcmp(t, "+")) {
-        m->pos++;
-        return mx_unary(m);
-    }
-    if (!strcmp(t, "~")) {
-        m->pos++;
-        return ~mx_unary(m);
-    }
-    if (!strcmp(t, "!")) {
-        m->pos++;
-        return !mx_unary(m);
-    }
-    if (!strcmp(t, "(")) {
-        /* "(in_addr_t) 0x7f000001", "(unsigned long) 5": a cast we can ignore for the value */
-        {
-            static const char *const kw[] = {"unsigned", "signed", "int", "long", "short",
-                                             "char", "float", "double", "void", "const", NULL};
-            unsigned q = m->pos + 1;
-            int words = 0, typeish = 0, bad = 0;
-            while (q < m->n && strcmp(m->t[q], ")")) {
-                const char *w = m->t[q];
-                long long tmp;
-                if (!strcmp(w, "*")) {
-                    typeish = 1;
-                } else if ((isalpha((unsigned char)w[0]) || w[0] == '_') && !const_get(w, &tmp)) {
-                    size_t wl = strlen(w);
-                    for (int i = 0; kw[i]; i++)
-                        if (!strcmp(w, kw[i]))
-                            typeish = 1;
-                    if (wl > 2 && !strcmp(w + wl - 2, "_t"))
-                        typeish = 1;
-                    words++;
-                } else {
-                    bad = 1;
-                    break;
-                }
-                q++;
-            }
-            if (!bad && words && typeish && q + 1 < m->n && !strcmp(m->t[q], ")")) {
-                m->pos = q + 1;
-                return mx_unary(m);
-            }
-        }
-        m->pos++;
-        long long v = mx_binary(m, 1);
-        if (!mx_is(m, ")")) {
-            m->err = 1;
-            return 0;
-        }
-        m->pos++;
-        return v;
-    }
-    m->pos++;
-    int ok = 0;
-    long long v = 0;
-    if (t[0] == '\'') {
-        v = mx_char_literal(t, &ok);
-    } else if (isdigit((unsigned char)t[0])) {
-        v = mx_int_literal(t, &ok);
-    } else if (isalpha((unsigned char)t[0]) || t[0] == '_') {
-        ok = const_get(t, &v);
-    }
-    if (!ok)
-        m->err = 1;
-    return v;
-}
-
-static long long mx_binary(mx_t *m, int minprec) {
-    long long l = mx_unary(m);
-    while (!m->err && m->pos < m->n) {
-        const char *op = m->t[m->pos];
-        int p = mx_prec(op);
-        if (!p || p < minprec)
-            break;
-        m->pos++;
-        long long r = mx_binary(m, p + 1);
-        unsigned long long a = (unsigned long long)l, b = (unsigned long long)r;
-        switch (op[0]) {
-            case '|': l = (long long)(a | b); break;
-            case '^': l = (long long)(a ^ b); break;
-            case '&': l = (long long)(a & b); break;
-            case '+': l = (long long)(a + b); break;
-            case '-': l = (long long)(a - b); break;
-            case '*': l = (long long)(a * b); break;
-            case '/': if (!r) m->err = 1; else l = l / r; break;
-            case '%': if (!r) m->err = 1; else l = l % r; break;
-            case '<':
-                if (r < 0 || r >= 64) m->err = 1; else l = (long long)(a << r);
-                break;
-            case '>':
-                if (r < 0 || r >= 64) m->err = 1; else l = l >> r;
-                break;
-        }
-    }
-    return l;
-}
-
-/* "( X )" -> "X" only when the first paren closes at the very end. */
-static void mx_strip_parens(const char ***t, unsigned *n) {
-    while (*n >= 3 && !strcmp((*t)[0], "(") && !strcmp((*t)[*n - 1], ")")) {
-        int depth = 0, whole = 1;
-        for (unsigned i = 0; i < *n; i++) {
-            if (!strcmp((*t)[i], "(")) depth++;
-            else if (!strcmp((*t)[i], ")")) depth--;
-            if (depth == 0 && i + 1 < *n) {
-                whole = 0;
-                break;
-            }
-        }
-        if (!whole)
-            break;
-        (*t)++;
-        (*n) -= 2;
-    }
-}
-
-static int mx_float_text(const char *tok, char *out, size_t cap) {
-    size_t len = strlen(tok);
-    if (len == 0 || len >= 64 || (!isdigit((unsigned char)tok[0]) && tok[0] != '.'))
-        return 0;
-    char buf[64];
-    memcpy(buf, tok, len + 1);
-    int hex = len > 1 && buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X');
-    if (hex)
-        return 0;
-    while (len && strchr("fFlL", buf[len - 1]))
-        buf[--len] = 0;
-    if (!strchr(buf, '.') && !strpbrk(buf, "eE"))
-        return 0;
-    char *end;
-    double v = strtod(buf, &end);
-    if (*end)
-        return 0;
-    for (int prec = 6; prec <= 17; prec++) {
-        snprintf(out, cap, "%.*g", prec, v);
-        if (strtod(out, NULL) == v)
-            break;
-    }
-    if (strpbrk(out, "eEn"))   /* exponent / inf / nan forms: leave to the user */
-        return 0;
-    if (!strchr(out, '.'))
-        strncat(out, ".0", cap - strlen(out) - 1);
-    return 1;
-}
-
-/* out == NULL: only evaluate, so later macros (AF_INET -> PF_INET) can refer to it. */
-static void emit_macro(CXTranslationUnit tu, CXCursor c, sb_t *out) {
+static void collect_macro(CXTranslationUnit tu, CXCursor c, int in_scope) {
 #if STBIND_EMIT_MACROS
-    if (clang_Cursor_isMacroFunctionLike(c) || clang_Cursor_isMacroBuiltin(c))
+    if (clang_Cursor_isMacroBuiltin(c))
         return;
     char *name = cxstr(clang_getCursorSpelling(c));
-    if (!name[0] || is_reserved(name) || (name[0] == '_' && name[1] == '_'))
-        return;
-    if (hset_has(&g_macro_names, name))
-        return;
-
-    CXFile file;
-    clang_getExpansionLocation(clang_getCursorLocation(c), &file, NULL, NULL, NULL);
-    if (!file)
-        return;
-    char *fname = cxstr(clang_getFileName(file));
-    if (!fname[0] || fname[0] == '<')
-        return;
-
-    CXSourceRange range = clang_getCursorExtent(c);
-    unsigned end_off = 0;
-    clang_getSpellingLocation(clang_getRangeEnd(range), NULL, NULL, NULL, &end_off);
-
     CXToken *toks = NULL;
     unsigned ntoks = 0;
-    clang_tokenize(tu, range, &toks, &ntoks);
-    if (!toks)
-        return;
-
-    const char **val = stbind_arena_push(sizeof(*val) * (ntoks + 1));
-    int *is_str = stbind_arena_push(sizeof(*is_str) * (ntoks + 1));
-    unsigned nval = 0;
+    clang_tokenize(tu, clang_getCursorExtent(c), &toks, &ntoks);
+    int paren = 0, brace = 0, square = 0, bad = 0;
     for (unsigned i = 1; i < ntoks; i++) {
-        unsigned start_off = 0;
-        clang_getSpellingLocation(clang_getRangeStart(clang_getTokenExtent(tu, toks[i])),
-                                  NULL, NULL, NULL, &start_off);
-        if (end_off && start_off >= end_off)   /* some libclang versions tokenize one extra */
-            break;
-        if (clang_getTokenKind(toks[i]) == CXToken_Comment)
-            continue;
-        val[nval] = cxstr(clang_getTokenSpelling(tu, toks[i]));
-        is_str[nval] = clang_getTokenKind(toks[i]) == CXToken_Literal && val[nval][0] == '"';
-        nval++;
+        char *t = cxstr(clang_getTokenSpelling(tu, toks[i]));
+        if (!strcmp(t, "(")) paren++;
+        else if (!strcmp(t, ")")) paren--;
+        else if (!strcmp(t, "{")) brace++;
+        else if (!strcmp(t, "}")) brace--;
+        else if (!strcmp(t, "[")) square++;
+        else if (!strcmp(t, "]")) square--;
+        else if (hset_has(&g_unbalanced, t)) bad = 1;
     }
-    clang_disposeTokens(tu, toks, ntoks);
-    if (!nval)
-        return;
-
-    unsigned n = nval;
-    const char **t = val;
-    mx_strip_parens(&t, &n);
-    if (!n)
-        return;
-
-    /* string literal (adjacent literals are concatenated) */
-    int all_str = 1;
-    for (unsigned i = 0; i < n; i++)
-        if (!is_str[i + (unsigned)(t - val)])
-            all_str = 0;
-    if (all_str) {
-        if (!out)
-            return;
-        sb_t sv;
-        sb_init(&sv);
-        sb_append(&sv, "\"");
-        for (unsigned i = 0; i < n; i++) {
-            size_t l = strlen(t[i]);
-            if (l < 2) {
-                free(sv.data);
-                return;
-            }
-            char *inner = stbind_arena_push(l);
-            memcpy(inner, t[i] + 1, l - 2);
-            inner[l - 2] = 0;
-            sb_append(&sv, inner);
-        }
-        sb_append(&sv, "\"");
-        hset_add(&g_macro_names, name, clang_getNullCursor());
-        sb_appendf(out, "%s :: %s;\n", name, sv.data);
-        free(sv.data);
+    if (toks)
+        clang_disposeTokens(tu, toks, ntoks);
+    if (paren || brace || square || bad) {
+        hset_add(&g_unbalanced, name, c);
         return;
     }
-
-    /* floating point literal, optionally negated */
-    {
-        int neg = n == 2 && !strcmp(t[0], "-");
-        if (out && (n == 1 || neg)) {
-            char fbuf[80];
-            if (mx_float_text(t[neg ? 1 : 0], fbuf, sizeof(fbuf))) {
-                hset_add(&g_macro_names, name, clang_getNullCursor());
-                sb_appendf(out, "%s :: %s%s;\n", name, neg ? "-" : "", fbuf);
-                return;
-            }
-        }
-    }
-
-    /* integer constant expression over literals and earlier constants */
-    mx_t m = {.t = t, .n = n, .pos = 0, .err = 0};
-    long long v = mx_binary(&m, 1);
-    if (m.err || m.pos != m.n)
+    /* `__X` names are never exported, but clang still expands them for us */
+    if (!in_scope || ntoks < 2 || !name[0] || is_reserved(name) || (name[0] == '_' && name[1] == '_'))
         return;
-
-    hset_add(&g_macro_names, name, clang_getNullCursor());
-    const_add(name, v);
-    if (!out)
-        return;
-    if (v >= INT32_MIN && v <= INT32_MAX)
-        sb_appendf(out, "%s :: %lld;\n", name, v);
-    else if (v >= 0 && v <= (long long)UINT32_MAX)
-        sb_appendf(out, "%s :: cast(u32) %lld;\n", name, v);
-    else
-        sb_appendf(out, "%s :: cast(i64) %lld;\n", name, v);
+    size_t len = strlen(name);
+    if (name[0] == '_' && ((len > 2 && !strcmp(name + len - 2, "_H")) ||
+                           (len > 3 && !strcmp(name + len - 3, "_H_"))))
+        return;   /* include guard */
+    cursors_push(clang_Cursor_isMacroFunctionLike(c) ? &g_fn_macros : &g_obj_macros, c);
 #else
-    (void)tu; (void)c; (void)out;
+    (void)tu; (void)c; (void)in_scope;
 #endif
+}
+
+static void emit_constant(const char *name, CXCursor var, sb_t *out) {
+    CXEvalResult ev = clang_Cursor_Evaluate(var);
+    if (!ev)
+        return;
+    CXType t = clang_getCanonicalType(clang_getCursorType(var));
+    CXEvalResultKind kind = clang_EvalResult_getKind(ev);
+    if (kind == CXEval_Int && t.kind != CXType_Int128 && t.kind != CXType_UInt128) {
+        long long v = clang_EvalResult_getAsLongLong(ev);
+        unsigned long long u = clang_EvalResult_isUnsignedInt(ev) ? clang_EvalResult_getAsUnsigned(ev)
+                                                                  : (unsigned long long)v;
+        if (t.kind == CXType_Pointer)
+            sb_appendf(out, "%s :: cast(*void) %lld;\n", name, v);
+        else if (clang_EvalResult_isUnsignedInt(ev) && u > INT32_MAX)
+            sb_appendf(out, "%s :: cast(%s) %llu;\n", name, u <= UINT32_MAX ? "u32" : "u64", u);
+        else if (v >= INT32_MIN && v <= INT32_MAX)
+            sb_appendf(out, "%s :: %lld;\n", name, v);
+        else
+            sb_appendf(out, "%s :: cast(i64) %lld;\n", name, v);
+    } else if (kind == CXEval_Float) {
+        double d = clang_EvalResult_getAsDouble(ev);
+        char buf[64];
+        for (int prec = 6; prec <= 17; prec++) {
+            snprintf(buf, sizeof(buf), "%.*g", prec, d);
+            if (strtod(buf, NULL) == d)
+                break;
+        }
+        if (!strpbrk(buf, "eEn"))   /* exponent / inf / nan: not representable */
+            sb_appendf(out, "%s :: %s%s;\n", name, buf, strchr(buf, '.') ? "" : ".0");
+    } else if (kind == CXEval_StrLiteral) {
+        sb_appendf(out, "%s :: \"", name);
+        for (const unsigned char *s = (const unsigned char *)clang_EvalResult_getAsStr(ev); s && *s; s++) {
+            if (*s == '\n') sb_append(out, "\\n");
+            else if (*s == '\t') sb_append(out, "\\t");
+            else if (*s == '\r') sb_append(out, "\\r");
+            else if (*s == '"' || *s == '\\') sb_appendf(out, "\\%c", *s);
+            else sb_appendf(out, "%c", *s);
+        }
+        sb_append(out, "\";\n");
+    }
+    clang_EvalResult_dispose(ev);
+}
+
+/* ---- function-like macro bodies.  Every value is i64 or bool on the storth side. ---- */
+
+static int mf_expr(CXCursor e, sb_t *out, int want_bool);
+
+/* sizeof(param) depends on the caller's type, so it must not be folded */
+static enum CXChildVisitResult uses_param_cb(CXCursor c, CXCursor parent, CXClientData data) {
+    (void)parent;
+    if (clang_getCursorKind(c) == CXCursor_DeclRefExpr &&
+        clang_getCursorKind(clang_getCursorReferenced(c)) == CXCursor_ParmDecl) {
+        *(int *)data = 1;
+        return CXChildVisit_Break;
+    }
+    return CXChildVisit_Recurse;
+}
+
+static int mf_is_u64(CXCursor e) {
+    CXType t = clang_getCanonicalType(clang_getCursorType(e));
+    return (t.kind == CXType_ULong || t.kind == CXType_ULongLong) && clang_Type_getSizeOf(t) == 8;
+}
+
+/* writes `e` with its natural storth type, converting to what the parent wants */
+static int mf_expr(CXCursor e, sb_t *out, int want_bool) {
+    e = skip_transparent(e);
+    enum CXCursorKind k = clang_getCursorKind(e);
+    CXType ty = clang_getCanonicalType(clang_getCursorType(e));
+    cursors_t ch = get_children(e);
+    sb_t s;
+    sb_init(&s);
+    int ok = 0, is_bool = 0, sized_param = 0;
+    if (k == CXCursor_UnaryExpr)
+        clang_visitChildren(e, uses_param_cb, &sized_param);
+
+    if (sized_param) {
+        ok = 0;
+    } else if (k == CXCursor_IntegerLiteral || k == CXCursor_CharacterLiteral || k == CXCursor_UnaryExpr ||
+        (k == CXCursor_DeclRefExpr &&
+         clang_getCursorKind(clang_getCursorReferenced(e)) == CXCursor_EnumConstantDecl)) {
+        CXEvalResult ev = clang_Cursor_Evaluate(e);
+        if (ev && clang_EvalResult_getKind(ev) == CXEval_Int) {
+            sb_appendf(&s, "%lld", clang_EvalResult_getAsLongLong(ev));
+            ok = 1;
+        }
+        if (ev)
+            clang_EvalResult_dispose(ev);
+    } else if (k == CXCursor_DeclRefExpr) {
+        if (clang_getCursorKind(clang_getCursorReferenced(e)) == CXCursor_ParmDecl) {
+            sb_appendf(&s, "cast(i64) %s", safe_ident(cxstr(clang_getCursorSpelling(e))));
+            ok = 1;
+        }
+    } else if (k == CXCursor_BinaryOperator && ch.count == 2) {
+        enum CXBinaryOperatorKind op = clang_getCursorBinaryOperatorKind(e);
+        char *sp = cxstr(clang_getBinaryOperatorKindSpelling(op));
+        int logical = !strcmp(sp, "&&") || !strcmp(sp, "||");
+        int compare = !strcmp(sp, "==") || !strcmp(sp, "!=") || !strcmp(sp, "<") ||
+                      !strcmp(sp, ">") || !strcmp(sp, "<=") || !strcmp(sp, ">=");
+        int sign_matters = !strcmp(sp, "<") || !strcmp(sp, ">") || !strcmp(sp, "<=") ||
+                           !strcmp(sp, ">=") || !strcmp(sp, "/") || !strcmp(sp, "%") ||
+                           !strcmp(sp, ">>");
+        is_bool = logical || compare;
+        ok = mx_prec_ok(sp) &&
+             !(sign_matters && (mf_is_u64(ch.items[0]) || mf_is_u64(ch.items[1])));
+        sb_append(&s, "(");
+        ok = ok && mf_expr(ch.items[0], &s, logical);
+        sb_appendf(&s, " %s ", logical ? (sp[0] == '&' ? "and" : "or") : sp);
+        ok = ok && mf_expr(ch.items[1], &s, logical);
+        sb_append(&s, ")");
+    } else if (k == CXCursor_UnaryOperator && ch.count == 1) {
+        enum CXUnaryOperatorKind op = clang_getCursorUnaryOperatorKind(e);
+        if (op == CXUnaryOperator_LNot) {
+            is_bool = 1;
+            sb_append(&s, "!(");
+            ok = mf_expr(ch.items[0], &s, 1);
+            sb_append(&s, ")");
+        } else if (op == CXUnaryOperator_Minus || op == CXUnaryOperator_Not) {
+            sb_append(&s, op == CXUnaryOperator_Minus ? "-(" : "~(");
+            ok = mf_expr(ch.items[0], &s, 0);
+            sb_append(&s, ")");
+        } else if (op == CXUnaryOperator_Plus || op == CXUnaryOperator_Extension) {
+            ok = mf_expr(ch.items[0], &s, 0);
+        }
+    } else if (k == CXCursor_CStyleCastExpr && ch.count >= 1) {
+        const char *to = NULL;
+        switch (ty.kind) {
+            case CXType_SChar: case CXType_Char_S: to = "i8"; break;
+            case CXType_UChar: to = "u8"; break;
+            case CXType_Short: to = "i16"; break;
+            case CXType_UShort: to = "u16"; break;
+            case CXType_Int: to = "i32"; break;
+            case CXType_UInt: to = "u32"; break;
+            case CXType_Long: case CXType_LongLong:
+            case CXType_ULong: case CXType_ULongLong: to = "i64"; break;
+            default: break;
+        }
+        if (to) {
+            sb_appendf(&s, "cast(i64) (cast(%s) (", to);
+            ok = mf_expr(ch.items[ch.count - 1], &s, 0);
+            sb_append(&s, "))");
+        }
+    }
+
+    /* C wraps unsigned int arithmetic at 32 bits; we compute in i64 */
+    if (ok && !is_bool && ty.kind == CXType_UInt &&
+        (k == CXCursor_BinaryOperator || k == CXCursor_UnaryOperator)) {
+        char *inner = stbind_arena_strdup(s.data);
+        s.len = 0;
+        sb_appendf(&s, "(%s & 4294967295)", inner);
+    }
+
+    if (ok) {
+        if (want_bool && !is_bool)
+            sb_appendf(out, "((%s) != 0)", s.data);
+        else if (!want_bool && is_bool)
+            sb_appendf(out, "cast(i64) (%s)", s.data);
+        else
+            sb_append(out, s.data);
+    }
+    free(s.data);
+    free_children(&ch);
+    return ok;
+}
+
+static int mf_is_predicate(CXCursor e) {
+    e = skip_transparent(e);
+    if (clang_getCursorKind(e) == CXCursor_UnaryOperator)
+        return clang_getCursorUnaryOperatorKind(e) == CXUnaryOperator_LNot;
+    if (clang_getCursorKind(e) != CXCursor_BinaryOperator)
+        return 0;
+    char *sp = cxstr(clang_getBinaryOperatorKindSpelling(clang_getCursorBinaryOperatorKind(e)));
+    return !strcmp(sp, "&&") || !strcmp(sp, "||") || !strcmp(sp, "==") || !strcmp(sp, "!=") ||
+           !strcmp(sp, "<") || !strcmp(sp, ">") || !strcmp(sp, "<=") || !strcmp(sp, ">=");
+}
+
+/* `c ? a : b` in return position becomes an early return */
+static int mf_return(CXCursor e, sb_t *out, int depth, int want_bool) {
+    e = skip_transparent(e);
+    if (clang_getCursorKind(e) == CXCursor_ConditionalOperator) {
+        cursors_t ch = get_children(e);
+        if (ch.count != 3)
+            return 0;
+        sb_indent(out, depth);
+        sb_append(out, "if ");
+        int ok = mf_expr(ch.items[0], out, 1);
+        sb_append(out, " {\n");
+        ok = ok && mf_return(ch.items[1], out, depth + 1, want_bool);
+        sb_indent(out, depth);
+        sb_append(out, "}\n");
+        return ok && mf_return(ch.items[2], out, depth, want_bool);
+    }
+    sb_indent(out, depth);
+    sb_append(out, "return ");
+    int ok = mf_expr(e, out, want_bool);
+    sb_append(out, ";\n");
+    return ok;
+}
+
+static enum CXChildVisitResult find_return_cb(CXCursor c, CXCursor parent, CXClientData data) {
+    (void)parent;
+    if (clang_getCursorKind(c) != CXCursor_ReturnStmt)
+        return CXChildVisit_Recurse;
+    cursors_t ch = get_children(c);
+    if (ch.count == 1)
+        *(CXCursor *)data = ch.items[0];
+    return CXChildVisit_Break;
+}
+
+static void emit_macro_fn(const char *name, CXCursor probe, sb_t *out) {
+    CXCursor ret = clang_getNullCursor();
+    clang_visitChildren(probe, find_return_cb, &ret);
+    if (clang_Cursor_isNull(ret))
+        return;
+    CXCursor e = skip_transparent(ret);
+    int pred = mf_is_predicate(e);
+    if (clang_getCursorKind(e) == CXCursor_ConditionalOperator) {
+        cursors_t ch = get_children(e);
+        pred = ch.count == 3 && mf_is_predicate(ch.items[1]) && mf_is_predicate(ch.items[2]);
+    }
+    sb_t body;
+    sb_init(&body);
+    if (mf_return(ret, &body, 1, pred)) {
+        sb_appendf(out, "fn %s(", name);
+        int n = clang_Cursor_getNumArguments(probe);
+        for (int i = 0; i < n; i++) {
+            char *p = cxstr(clang_getCursorSpelling(clang_Cursor_getArgument(probe, i)));
+            sb_appendf(out, "%s%s: $T%d", i ? ", " : "", safe_ident(p), i);
+        }
+        sb_appendf(out, ") -> %s {\n%s}\n\n", pred ? "bool" : "i64", body.data);
+    }
+    free(body.data);
+}
+
+/* One probe per line, so an error on line N only disqualifies probe N. */
+static void emit_macros(CXIndex index, const char *header_path, const char **args, int n_args,
+                        sb_t *consts, sb_t *fns) {
+    sb_t src;
+    sb_init(&src);
+    unsigned nobj = 0;
+    CXCursor *items = stbind_arena_push(sizeof(*items) * (g_obj_macros.count + g_fn_macros.count + 1));
+    unsigned n = 0;
+    hset_t seen = {0};
+    for (unsigned i = 0; i < g_obj_macros.count; i++) {
+        CXCursor m = g_obj_macros.items[i];
+        char *name = cxstr(clang_getCursorSpelling(m));
+        if (hset_has(&g_macro_names, name) || !hset_add(&seen, name, m))
+            continue;
+        sb_appendf(&src, "__auto_type stbind_p%u = (%s);\n", n, name);
+        items[n++] = m;
+    }
+    nobj = n;
+    CXTranslationUnit tu;
+    for (unsigned i = 0; i < g_fn_macros.count; i++) {
+        CXCursor m = g_fn_macros.items[i];
+        char *name = cxstr(clang_getCursorSpelling(m));
+        if (hset_has(&g_fn_names, name) || !hset_add(&seen, name, m))
+            continue;
+        /* parameter names are the tokens between the macro's first parens */
+        CXTranslationUnit mtu = clang_Cursor_getTranslationUnit(m);
+        CXToken *toks = NULL;
+        unsigned ntoks = 0;
+        clang_tokenize(mtu, clang_getCursorExtent(m), &toks, &ntoks);
+        sb_t params, call;
+        sb_init(&params);
+        sb_init(&call);
+        int ok = ntoks > 2, count = 0;
+        unsigned j = 2;
+        for (; ok && j < ntoks; j++) {
+            char *t = cxstr(clang_getTokenSpelling(mtu, toks[j]));
+            if (!strcmp(t, ")"))
+                break;
+            if (!strcmp(t, ","))
+                continue;
+            if (!strcmp(t, "...")) {
+                ok = 0;
+                break;
+            }
+            sb_appendf(&params, "%slong long %s", count ? ", " : "", t);
+            sb_appendf(&call, "%s%s", count ? ", " : "", t);
+            count++;
+        }
+        if (toks)
+            clang_disposeTokens(mtu, toks, ntoks);
+        if (ok && count) {
+            sb_appendf(&src, "long long stbind_p%u(%s) { return (%s(%s)); }\n",
+                       n, params.data, name, call.data);
+            items[n++] = m;
+        }
+        free(params.data);
+        free(call.data);
+    }
+    if (!n) {
+        free(src.data);
+        return;
+    }
+
+    const char **pargs = stbind_arena_push(sizeof(*pargs) * (n_args + 4));
+    memcpy(pargs, args, sizeof(*pargs) * n_args);
+    pargs[n_args] = "-include";
+    pargs[n_args + 1] = header_path;
+    pargs[n_args + 2] = "-ferror-limit=0";
+    struct CXUnsavedFile file = {"stbind_probe.c", src.data, (unsigned long)src.len};
+    if (clang_parseTranslationUnit2(index, file.Filename, pargs, n_args + 3, &file, 1,
+                                    CXTranslationUnit_None, &tu) != CXError_Success) {
+        fprintf(stderr, "stbind: could not evaluate macros\n");
+        free(src.data);
+        return;
+    }
+
+    char *failed = stbind_arena_push(n);
+    memset(failed, 0, n);
+    for (unsigned i = 0; i < clang_getNumDiagnostics(tu); i++) {
+        CXDiagnostic d = clang_getDiagnostic(tu, i);
+        if (clang_getDiagnosticSeverity(d) >= CXDiagnostic_Error) {
+            CXFile f = NULL;
+            unsigned line = 0;
+            clang_getExpansionLocation(clang_getDiagnosticLocation(d), &f, &line, NULL, NULL);
+            if (f && line >= 1 && line <= n && !strcmp(cxstr(clang_getFileName(f)), file.Filename))
+                failed[line - 1] = 1;
+        }
+        clang_disposeDiagnostic(d);
+    }
+
+    cursors_t decls = get_children(clang_getTranslationUnitCursor(tu));
+    for (unsigned i = 0; i < decls.count; i++) {
+        char *nm = cxstr(clang_getCursorSpelling(decls.items[i]));
+        if (strncmp(nm, "stbind_p", 8))
+            continue;
+        unsigned idx = (unsigned)strtoul(nm + 8, NULL, 10);
+        if (idx >= n || failed[idx])
+            continue;
+        char *name = cxstr(clang_getCursorSpelling(items[idx]));
+        if (idx < nobj)
+            emit_constant(name, decls.items[i], consts);
+        else
+            emit_macro_fn(name, decls.items[i], fns);
+    }
+    clang_disposeTranslationUnit(tu);
+    free(src.data);
 }
 
 /*
@@ -2704,16 +2739,6 @@ static int cursor_in_scope(CXSourceLocation loc) {
     return r;
 }
 
-/* Values of enumerators we do not emit still feed `#define X Y` evaluation. */
-static void enum_register_consts(CXCursor d) {
-    cursors_t ch = get_children(d);
-    for (unsigned i = 0; i < ch.count; i++)
-        if (clang_getCursorKind(ch.items[i]) == CXCursor_EnumConstantDecl)
-            const_add(cxstr(clang_getCursorSpelling(ch.items[i])),
-                      clang_getEnumConstantDeclValue(ch.items[i]));
-    free_children(&ch);
-}
-
 static int enum_is_truly_anonymous(CXCursor d) {
     char *t = cxstr(clang_getTypeSpelling(clang_getCursorType(d)));
     return !t[0] || strstr(t, "unnamed") || strstr(t, "anonymous");
@@ -2756,8 +2781,7 @@ static enum CXChildVisitResult top_level_visit(CXCursor c, CXCursor parent, CXCl
 
     if (k == CXCursor_TypedefDecl) {
         CXType u = clang_getCanonicalType(clang_getTypedefDeclUnderlyingType(c));
-        if ((u.kind == CXType_Record || u.kind == CXType_Enum) &&
-            decl_is_anonymous(clang_getTypeDeclaration(u))) {
+        if (u.kind == CXType_Record || u.kind == CXType_Enum) {
             char *tn = cxstr(clang_getCursorSpelling(c));
             if (tn[0])
                 hset_add(&g_typedef_index, tn, c);
@@ -2766,14 +2790,13 @@ static enum CXChildVisitResult top_level_visit(CXCursor c, CXCursor parent, CXCl
 
     CXSourceLocation loc = clang_getCursorLocation(c);
     if (!cursor_in_scope(loc)) {
-        if (k == CXCursor_EnumDecl && clang_isCursorDefinition(c))
-            enum_register_consts(c);
-        else if (k == CXCursor_MacroDefinition)
-            emit_macro(ctx->tu, c, NULL);
+        if (k == CXCursor_MacroDefinition)
+            collect_macro(ctx->tu, c, 0);
         return CXChildVisit_Continue;
     }
 
     if (k == CXCursor_FunctionDecl) {
+        hset_add(&g_fn_names, cxstr(clang_getCursorSpelling(c)), c);
         if (clang_isCursorDefinition(c)) {
             sb_t attempt;
             sb_init(&attempt);
@@ -2797,7 +2820,6 @@ static enum CXChildVisitResult top_level_visit(CXCursor c, CXCursor parent, CXCl
     } else if (k == CXCursor_StructDecl || k == CXCursor_UnionDecl || k == CXCursor_EnumDecl) {
         emit_record(c, ctx->out);
         if (k == CXCursor_EnumDecl && clang_isCursorDefinition(c)) {
-            enum_register_consts(c);
             if (decl_is_anonymous(c) && enum_is_truly_anonymous(c))
                 emit_anon_enum_consts(c, ctx->macros);
         }
@@ -2806,7 +2828,7 @@ static enum CXChildVisitResult top_level_visit(CXCursor c, CXCursor parent, CXCl
     } else if (k == CXCursor_VarDecl) {
         emit_extern_var(c, ctx->out);
     } else if (k == CXCursor_MacroDefinition) {
-        emit_macro(ctx->tu, c, ctx->macros);
+        collect_macro(ctx->tu, c, 1);
     }
 
     return CXChildVisit_Continue;
@@ -2864,7 +2886,10 @@ static void stbind_reset_state(void) {
     memset(&g_opaque_types, 0, sizeof(g_opaque_types));
     memset(&g_emitted_types, 0, sizeof(g_emitted_types));
     memset(&g_record_index, 0, sizeof(g_record_index));
-    memset(&g_consts, 0, sizeof(g_consts));
+    memset(&g_obj_macros, 0, sizeof(g_obj_macros));
+    memset(&g_fn_macros, 0, sizeof(g_fn_macros));
+    memset(&g_unbalanced, 0, sizeof(g_unbalanced));
+    memset(&g_fn_names, 0, sizeof(g_fn_names));
     memset(&g_macro_names, 0, sizeof(g_macro_names));
     memset(&g_typedef_index, 0, sizeof(g_typedef_index));
     memset(&g_scope_cache, 0, sizeof(g_scope_cache));
@@ -2912,10 +2937,10 @@ char *stbind_generate_string(const char *header_path,
     enum CXErrorCode err = clang_parseTranslationUnit2(
         index, header_path, clang_args, n_clang_args, NULL, 0,
         CXTranslationUnit_DetailedPreprocessingRecord, &tu);
-    free(clang_args);
-    free(resinc);
-    free(resdir);
     if (err != CXError_Success) {
+        free(clang_args);
+        free(resinc);
+        free(resdir);
         if (err_msg) {
             char buf[512];
             snprintf(buf, sizeof(buf), "failed to parse '%s' (clang error %d)", header_path, err);
@@ -2949,17 +2974,12 @@ char *stbind_generate_string(const char *header_path,
     CXCursor root = clang_getTranslationUnitCursor(tu);
     clang_visitChildren(root, top_level_visit, &ctx);
 
-    sb_t opaque_out;
-    sb_init(&opaque_out);
-    for (unsigned i = 0; i < g_opaque_types.cap; i++) {
-	if (!g_opaque_types.slots[i].used)
-	    continue;
-	const char *nm = g_opaque_types.slots[i].key;
-	if (hset_has(&g_record_index, nm))
-	    continue;
-	sb_appendf(&opaque_out, "using %s *void;\n", nm);
-	hset_add(&g_emitted_types, nm, clang_getNullCursor());
-    }
+    sb_t macro_fns;
+    sb_init(&macro_fns);
+    emit_macros(index, header_path, clang_args, n_clang_args, &macros_out, &macro_fns);
+    free(clang_args);
+    free(resinc);
+    free(resdir);
 
     sb_t deferred;
     sb_init(&deferred);
@@ -2988,6 +3008,18 @@ char *stbind_generate_string(const char *header_path,
             break;
     }
 
+    sb_t opaque_out;
+    sb_init(&opaque_out);
+    for (unsigned i = 0; i < g_opaque_types.cap; i++) {
+	if (!g_opaque_types.slots[i].used)
+	    continue;
+	const char *nm = g_opaque_types.slots[i].key;
+	if (hset_has(&g_record_index, nm) || hset_has(&g_emitted_types, nm))
+	    continue;
+	sb_appendf(&opaque_out, "using %s *void;\n", nm);
+	hset_add(&g_emitted_types, nm, clang_getNullCursor());
+    }
+
     sb_t final_out;
     sb_init(&final_out);
     if (g_used_complex32)
@@ -3002,6 +3034,8 @@ char *stbind_generate_string(const char *header_path,
     sb_append(&final_out, opaque_out.data);
     sb_append(&final_out, deferred.data);
     sb_append(&final_out, out.data);
+    sb_append(&final_out, macro_fns.data);
+    free(macro_fns.data);
 
     free(macros_out.data);
     free(opaque_out.data);

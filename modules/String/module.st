@@ -107,14 +107,19 @@ original string and modifying it.
     buffer := as_chars("Hello world");
 */
 
-fn to_string(arr: []char) -> string {
+fn to_string(arr: []char, copy := false) -> string {
+    if copy { return to_string(allocator.clone(arr.ptr, cast(u32)arr.len)); }
+
     return string {
         ptr = arr.ptr,
         len = arr.len,
     };
 }
 
-fn to_string(arr: *char) -> string {
+fn to_string(arr: *char, copy := false) -> string {
+    if copy {
+        return to_string(allocator.clone(arr, cast(u32)strlen(arr)));
+    }
     return string {
         ptr = arr,
         len = strlen(arr),

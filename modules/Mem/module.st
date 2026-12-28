@@ -4,6 +4,7 @@ trait Allocator($T) {
     fn allocate(self: *Self, size : u32) -> Option(*void);
     fn copy(self: *Self, ptr: *void, ptr2 : *void, size : u32) -> void;
     fn deallocate(self: *Self, ptr: *void) -> void;
+    fn clone(self: *Self, ptr: *char, size : u32) -> []char;
 }
 
 struct Libc{}
@@ -30,6 +31,15 @@ libc := Allocator(Libc) {
             free(ptr);
             ptr = null;
         }
+    }
+
+    fn clone(self: *Self, ptr: *char, size : u32) -> []char {
+        buffer := cast(*char)allocate(self, size).unwrap();
+        for i: 0..size {
+            buffer[i] = ptr[i];
+        }
+        buffer[size] = cast(char)0;
+        return buffer[..size];
     }
 };
 

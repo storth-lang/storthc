@@ -84,6 +84,14 @@ defer:
     return result;
 }
 
+NOBDEF bool nob_directory_exists(const char *file_path) {
+    struct stat statbuf = {0};
+    if (stat(file_path, &statbuf) != 0) {
+        return false;
+    }
+    return S_ISDIR(statbuf.st_mode);
+}
+
 bool unpack_and_build_musl(Cmd *cmd) {
     bool ok = false;
 
@@ -386,6 +394,14 @@ int main(int argc, char **argv) {
 clean:
     {
         if (!nob_delete_directory(BUILD)) goto err;
+
+        const char *home = get_user_home();
+        const char *prefix = getenv("STORTH_PREFIX");
+        if (!prefix || !*prefix) {
+            if (!home) { nob_log(NOB_ERROR, "HOME/USERPROFILE is not set and STORTH_PREFIX is empty"); goto err; }
+            prefix = temp_sprintf("%s/.local/storth", home);
+        }
+        if (!nob_delete_directory(prefix)) goto err;
         goto suc;
     }
 
@@ -583,6 +599,10 @@ install:
             prefix = temp_sprintf("%s/.local/storth", home);
         }
         const char *dirs[] = {"bin", "lib", "modules", "include"};
+
+        if (nob_directory_exists(prefix))
+            if (!nob_delete_directory(prefix)) goto err;
+
         if (!nob_mkdir_if_not_exists(prefix)) goto err;
         for (size_t i = 0; i < NOB_ARRAY_LEN(dirs); ++i) {
             if (!nob_mkdir_if_not_exists(temp_sprintf("%s/%s", prefix, dirs[i]))) goto err;

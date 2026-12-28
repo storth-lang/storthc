@@ -1,4 +1,3 @@
-
 _ERRNO_H :: 1;
 _BITS_ERRNO_H :: 1;
 EPERM :: 1;

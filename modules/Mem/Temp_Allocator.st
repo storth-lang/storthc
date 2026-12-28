@@ -100,6 +100,9 @@ impl Temp_Allocator {
                 Libc.memcpy(ptr, ptr2, cast(u64)size);
             }
             fn deallocate(self: *Self, ptr: *void) -> void { }
+            fn clone(self: *Self, ptr: *char, size : u32) -> []char {
+                todo("");
+            }
         };
         return a;
     }
