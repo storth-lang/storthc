@@ -8,13 +8,15 @@ struct String_Builder {
 impl String_Builder {
     fn reserve(self: *Self, size : u32 = 256, elem : u32 = sizeof(String_Builder) + sizeof(*char)) {
         self.allocator = allocator;
-        if self.count >= self.capacity {
-            if self.capacity {
-                case 0 { self.capacity = size * elem; }
-                default { self.capacity *= 2 * elem; }
-            }
-            self.data = self.allocator.reallocate(self.data, self.capacity).unwrap();
+        if self.count < self.capacity { return; }
+        cap : u32 = self.capacity * 2;
+        if cap == 0 { cap = size * elem; }
+        if cap < 256 { cap = 256; }
+        while cap <= self.count {
+            cap *= 2;
         }
+        self.data = self.allocator.reallocate(self.data, cap).unwrap("String_Builder ran out of memory");
+        self.capacity = cap;
     }
 
     fn reserve_bytes(self: *Self, n: u32) {
@@ -26,7 +28,7 @@ impl String_Builder {
         while cap < need {
             cap *= 2;
         }
-        self.data = self.allocator.reallocate(self.data, cap).unwrap();
+        self.data = self.allocator.reallocate(self.data, cap).unwrap("String_Builder ran out of memory");
         self.capacity = cap;
     }
 

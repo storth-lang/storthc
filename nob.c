@@ -340,7 +340,7 @@ int main(int argc, char **argv) {
     command_t *dynamic_cmd = cli_command(build_cmd, "dynamic", "Build with musl and link it dynamically");
     command_t *clean_cmd = cli_command(cmd_t, "clean", "This will remove the entire build directory created as artifact");
     command_t *install_cmd = cli_command(cmd_t, "install", temp_sprintf("Install to storth to %s directory", PREFIX(usr ? usr : ".")));
-    command_t *debug_cmd = cli_command(cmd_t, "debug", "Will run storthc compiler and attach it to the debugger");
+    command_t *debug_cmd = cli_command(cmd_t, "debug", "This Will run storthc compiler and attach it to the debugger");
 
     bool dynamic = false;
     bool system_lib = false;
@@ -523,6 +523,22 @@ build:
         if (stale < 0) goto err;
         opt.main_rebuild = stale;
         if (!add_to_build("backend/st_nasm.c", "st_nasm")) goto err;
+        opt.main_rebuild = false;
+    }
+
+    {
+        const char *chasm_deps[] = {
+            SRC"/backend/st_chasm.c",
+            SRC"/backend/st_chasm.h",
+            "vendor/asm_x64.c",
+            "vendor/asm_x64.h",
+        };
+        int stale = nob_needs_rebuild(BUILD"/st_chasm"OBJ_EXT, chasm_deps, NOB_ARRAY_LEN(chasm_deps));
+        if (stale < 0) goto err;
+        opt.main_rebuild = stale;
+        opt.extensions = true;
+        if (!add_to_build("backend/st_chasm.c", "st_chasm")) goto err;
+        opt.extensions = false;
         opt.main_rebuild = false;
     }
 

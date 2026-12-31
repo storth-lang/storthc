@@ -233,6 +233,7 @@ typedef enum {
     ST_ST_SPLICE,
     ST_ST_DEFER,
     ST_ST_BREAK,
+    ST_ST_USING,
     ST_ST_CONTINUE,
     ST_ST_LABEL,
     ST_ST_GODOWN,
@@ -352,6 +353,7 @@ typedef struct {
     ST_tyexpr_t *te;
     ST_decl_t *anon;
     u32 line, col;
+    b8 is_using;
 } ST_field_spec_t;
 
 typedef struct {
@@ -381,6 +383,7 @@ typedef struct {
     b8 is_pack;  // 'name: any...'
     b8 is_const; // 'name :: T' caller's argument must be a compile-time constant
     b8 is_type_param;
+    b8 is_using;
 } ST_param_t;
 
 typedef struct {

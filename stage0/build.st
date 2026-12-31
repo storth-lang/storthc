@@ -3,28 +3,31 @@ fn main(args: []string) -> i32 {
 
     str := "build";
     run := false;
-    if run then str = "run";
     file := "main.st";
     cmd := [ COMPILER_PATH,
-        str,
-        file,
+        "build",
         "--import_dir",
         "..",
         "--quiet",
+        file,
         "-o",
         "stage0"
     ];
     println("{}", cmd);
-    run_process(cmd);
+    if !run_process(cmd) {
+        return 1;
+    }
 
     {
-        cmd := ["./stage0", file];
-        run_process(cmd);
+        if run {
+            cmd := ["./stage0", file];
+            run_process(cmd);
+        }
     }
     return 0;
 }
 
 
 #import "Process";
-#import "Prelude";
+#import "Core";
 #import "Io";

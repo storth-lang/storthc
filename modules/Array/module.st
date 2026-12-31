@@ -32,6 +32,8 @@ Things to know:
 @example: x : [..]i32;
           array_reserve(&x); // This will reserve 256 * sizeof(i32)
 
+Arrays are first class so they hold a pointer and a len field built in.
+@func: fn array_reserve(arr: *[..]$T, size := 256, elem := sizeof($T)) -> void; 
 */
 
 fn array_reserve(arr: *[..]$T, size := 256, elem := sizeof($T)) {

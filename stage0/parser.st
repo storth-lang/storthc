@@ -6,7 +6,6 @@ struct Parser {
     file: string;
     n_errors: u32;
     no_struct_lit: u32;
-    no_bitor: u32; // > 0 while parsing a capture list initializer: a bare '|' ends it
     srcs: Srcs_Map;
     suppress_errors: u32;
     nested_fns: [..]Declaration;

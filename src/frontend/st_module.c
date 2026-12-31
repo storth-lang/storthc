@@ -513,6 +513,7 @@ static void ST_modrw_stmt(ST_module_rw_t *rw, ST_stmt_t *s) {
     switch (s->kind) {
         case ST_ST_PACK_EXPAND:
             break;
+        case ST_ST_USING:
         case ST_ST_EXPR:
             ST_modrw_expr(rw, s->expr);
             break;

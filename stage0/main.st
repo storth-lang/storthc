@@ -1,6 +1,6 @@
 fn main(args: []string) -> i32 {
     if args.len <= 1 {
-        // println("<{}> Please provide a file", args[0]);
+        eprintln("<{}> Please provide a file", args[0]);
         return 1;
     }
     path :: args[1];
@@ -36,7 +36,6 @@ fn main(args: []string) -> i32 {
 #import "Io";
 #import "Core";
 #import "String";
-#import "Prelude";
 
 // TASK(20261214-011525): Use temporary Allocator
 // TASK(20261214-011526): Error interface and make lexer implement it.

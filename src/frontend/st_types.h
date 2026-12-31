@@ -37,6 +37,7 @@ typedef struct {
     ST_string_t name;
     ST_ty_t *ty;
     u32 offset;
+    b8 is_using;
 } ST_ty_field_t;
 
 typedef struct {

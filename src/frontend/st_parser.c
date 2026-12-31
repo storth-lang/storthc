@@ -1567,6 +1567,23 @@ static ST_stmt_t *ST_parse_asm_stmt(ST_parser_t *p) {
     return s;
 }
 
+static void ST_add_using_params(ST_parser_t *p, ST_decl_t *d) {
+    ST_stmts_t body = {0};
+    ST_forrange(0, d->fn.sig.params.count) {
+        ST_param_t *param = &d->fn.sig.params.items[i];
+        if (!param->is_using)
+            continue;
+        ST_stmt_t *s = ST_stmt_new(p->arena, ST_ST_USING, param->line, param->col);
+        s->expr = ST_expr_new(p->arena, ST_EX_IDENT, param->line, param->col);
+        s->expr->name = param->name;
+        ST_da_append_arena(p->arena, &body, s);
+    }
+    if (!body.count)
+        return;
+    ST_forrange(0, d->fn.body.count) ST_da_append_arena(p->arena, &body, d->fn.body.items[i]);
+    d->fn.body = body;
+}
+
 static ST_stmt_t *ST_parse_stmt(ST_parser_t *p) {
     ST_token_t *t = ST_peek(p);
     if (!t)
@@ -1575,6 +1592,17 @@ static ST_stmt_t *ST_parse_stmt(ST_parser_t *p) {
     if (ST_tok_is_symbol(t, ";")) {
         p->pos++;
         return ST_parse_stmt(p);
+    }
+
+    if (ST_tok_is_kw(t, ST_kusing) && ST_tok_is_ident(ST_peek2(p))) {
+        p->pos++;
+        ST_stmt_t *s = ST_stmt_new(p->arena, ST_ST_USING, t->line, t->col);
+        ST_token_t *nt = ST_peek(p);
+        s->expr = ST_expr_new(p->arena, ST_EX_IDENT, nt->line, nt->col);
+        s->expr->name = ST_expect_ident(p, "a variable name after 'using'");
+        if (!s->expr->name.len || !ST_expect_semi(p))
+            return NULL;
+        return s;
     }
 
     if (ST_tok_is_symbol(t, ST_directive_names[ST_dasm]))
@@ -2010,6 +2038,8 @@ static ST_expr_t *ST_parse_lambda(ST_parser_t *p) {
     p->no_struct_lit = 0;
     ST_da_append_arena(p->arena, &p->fn_name_stack, d->name);
     b8 body_ok = ST_parse_body(p, &d->fn.body);
+    if (body_ok)
+        ST_add_using_params(p, d);
     p->fn_name_stack.count--;
     p->no_struct_lit = save_no_struct_lit;
     p->type_params.count = type_params_save;
@@ -2134,6 +2164,8 @@ static ST_decl_t *ST_parse_fn_decl(ST_parser_t *p, b8 is_pub) {
     ST_forrange(0, d->fn.sig.generics.count)
         ST_da_append_arena(p->arena, &p->outer_generics, d->fn.sig.generics.items[i]);
     b8 body_ok = ST_parse_body(p, &d->fn.body);
+    if (body_ok)
+        ST_add_using_params(p, d);
     p->outer_generics.count = outer_save;
     p->fn_name_stack.count--;
     p->type_params.count = type_params_save;
@@ -2185,6 +2217,10 @@ static b8 ST_parse_struct_fields(ST_parser_t *p, ST_field_specs_t *out) {
             if (!f.anon)
                 return 0;
         } else {
+            if (ST_at_kw(p, ST_kusing)) {
+                p->pos++;
+                f.is_using = 1;
+            }
             f.te = ST_parse_type(p);
             if (!f.te)
                 return 0;
@@ -2766,6 +2802,10 @@ static b8 ST_parse_fn_sig(ST_parser_t *p, ST_fn_sig_t *sig, b8 is_extern) {
                 vt->name = ST_cstr_to_str("any");
                 param.te = vt;
             } else {
+                if (ST_at_kw(p, ST_kusing)) {
+                    p->pos++;
+                    param.is_using = 1;
+                }
                 param.te = ST_parse_type(p);
             }
             if (!param.te)
@@ -2935,6 +2975,34 @@ static b8 ST_parse_fn_sig(ST_parser_t *p, ST_fn_sig_t *sig, b8 is_extern) {
     return 1;
 }
 
+static ST_decl_t *ST_parse_import(ST_parser_t *p, u32 line, u32 col) {
+    p->pos++;
+    ST_token_t *st = ST_peek(p);
+    if (!st || st->kind != ST_TSTRING) {
+        ST_perr_here(p, "expected a module path string after '#import', e.g. "
+                        "'#import \"io\";'");
+        return NULL;
+    }
+    p->pos++;
+    ST_decl_t *d = ST_decl_new(p->arena, ST_DE_IMPORT, line, col);
+    d->import_.module_name = st->str;
+    d->name = st->str;
+    d->import_.alias = st->str;
+    if (ST_tok_is_keyword(ST_peek(p), "as") ||
+        (ST_tok_is_ident(ST_peek(p)) && ST_string_eq_cstr(ST_peek(p)->text, "as")) ||
+        ST_tok_is_kw(ST_peek(p), ST_kusing) ||
+        (ST_tok_is_ident(ST_peek(p)) && ST_string_eq_cstr(ST_peek(p)->text, "using"))) {
+        p->pos++;
+        d->import_.alias = ST_expect_ident(p, "an alias after 'as'/'using'");
+        if (!d->import_.alias.len)
+            return NULL;
+        d->name = d->import_.alias;
+    }
+    if (!ST_expect_semi(p))
+        return NULL;
+    return d;
+}
+
 static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
     ST_token_t *t = ST_peek(p);
     if (!t)
@@ -3032,7 +3100,9 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
         p->impl_consumed = 1;
         return NULL;
     }
-    if (ST_tok_is_kw(t, ST_kusing) && ST_tok_is_ident(ST_peek2(p))) {
+    if ((ST_tok_is_kw(t, ST_kusing) ||
+         (ST_tok_is_ident(t) && ST_string_eq_cstr(t->text, "alias"))) &&
+        ST_tok_is_ident(ST_peek2(p))) {
         p->pos++;
         ST_string_t name = ST_expect_ident(p, "a type alias name after 'using'");
         if (!name.len)
@@ -3040,6 +3110,22 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
         ST_decl_t *d = ST_decl_new(p->arena, ST_DE_TYPE_ALIAS, t->line, t->col);
         d->is_pub = is_pub;
         d->name = name;
+        if (ST_at_symbol(p, "="))
+            p->pos++;
+        ST_token_t *vt = ST_peek(p);
+        if (vt && ST_tok_is_symbol(vt, ST_directive_names[ST_dimport])) {
+            ST_decl_t *im = ST_parse_import(p, t->line, t->col);
+            if (!im)
+                return NULL;
+            if (!ST_string_eq(im->import_.alias, im->import_.module_name)) {
+                ST_perr(p, t->line, t->col, "this import already has a name, drop 'as'");
+                return NULL;
+            }
+            im->is_pub = is_pub;
+            im->import_.alias = name;
+            im->name = name;
+            return im;
+        }
         d->type_alias.te = ST_parse_type(p);
         if (!d->type_alias.te)
             return NULL;
@@ -3192,33 +3278,8 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
     if (ST_tok_is_keyword(t, "impl"))
         return ST_parse_method_decl(p, is_pub);
 
-    if (ST_tok_is_symbol(t, ST_directive_names[ST_dimport])) {
-        p->pos++;
-        ST_token_t *st = ST_peek(p);
-        if (!st || st->kind != ST_TSTRING) {
-            ST_perr_here(p, "expected a module path string after '#import', e.g. "
-                            "'#import \"io\";'");
-            return NULL;
-        }
-        p->pos++;
-        ST_decl_t *d = ST_decl_new(p->arena, ST_DE_IMPORT, t->line, t->col);
-        d->import_.module_name = st->str;
-        d->name = st->str;
-        d->import_.alias = st->str;
-        if (ST_tok_is_keyword(ST_peek(p), "as") ||
-            (ST_tok_is_ident(ST_peek(p)) && ST_string_eq_cstr(ST_peek(p)->text, "as")) ||
-            ST_tok_is_kw(ST_peek(p), ST_kusing) ||
-            (ST_tok_is_ident(ST_peek(p)) && ST_string_eq_cstr(ST_peek(p)->text, "using"))) {
-            p->pos++;
-            d->import_.alias = ST_expect_ident(p, "an alias after 'as'/'using'");
-            if (!d->import_.alias.len)
-                return NULL;
-            d->name = d->import_.alias;
-        }
-        if (!ST_expect_semi(p))
-            return NULL;
-        return d;
-    }
+    if (ST_tok_is_symbol(t, ST_directive_names[ST_dimport]))
+        return ST_parse_import(p, t->line, t->col);
 
     if (t->kind == ST_TSYMBOL && t->text.len > 1 && t->text.data[0] == '#') {
         ST_perr_tok(p, t, "'" ST_sv_fmt "' is not supported in storthc yet", ST_sv_args(t->text));

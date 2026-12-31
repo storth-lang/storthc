@@ -172,6 +172,8 @@ static const char *ST_sym_kind_str(ST_sym_kind_t kind) {
         return "global variable";
         case ST_SYM_MODULE:
         return "module";
+        case ST_SYM_USING:
+        return "field brought in by using";
     }
     return "symbol";
 }
@@ -1612,6 +1614,7 @@ static ST_stmt_t *ST_clone_stmt(ST_arena_t *a, ST_stmt_t *s) {
     *n = *s;
     switch (s->kind) {
 
+        case ST_ST_USING:
         case ST_ST_EXPR:
         n->expr = ST_clone_expr(a, s->expr);
         break;
@@ -2591,7 +2594,7 @@ static void ST_complete_struct(ST_sema_t *se, ST_ty_t *t) {
         if (is_union) {
             // C union layout: every field starts at offset 0, the size is that of
             // the largest field rounded up to the strictest alignment
-            ST_ty_field_t field = {.name = f->name, .ty = ft, .offset = 0};
+            ST_ty_field_t field = {.name = f->name, .ty = ft, .offset = 0, .is_using = f->is_using};
             ST_da_append_arena(se->arena, &t->fields, field);
             if (ft->size > max_size)
                 max_size = ft->size;
@@ -2602,7 +2605,7 @@ static void ST_complete_struct(ST_sema_t *se, ST_ty_t *t) {
 
         off = ST_align_up(off, a);
 
-        ST_ty_field_t field = {.name = f->name, .ty = ft, .offset = off};
+        ST_ty_field_t field = {.name = f->name, .ty = ft, .offset = off, .is_using = f->is_using};
         ST_da_append_arena(se->arena, &t->fields, field);
 
         off += ft->size;
@@ -2724,6 +2727,107 @@ static b8 ST_ident_denotes_type(ST_sema_t *se, ST_expr_t *e) {
     return ST_ident_names_type(se, e) || ST_ident_is_bound_generic(se, e);
 }
 
+static void ST_rewrite_using_ident(ST_sema_t *se, ST_expr_t *e, ST_sym_t *sym) {
+    ST_sym_t *base_sym = sym->using_base;
+    if (ST_sym_find(se, base_sym->name) != base_sym) {
+        ST_diag_error(&se->diag, e->line, e->col,
+                      "'" ST_sv_fmt "' comes from 'using " ST_sv_fmt
+                      "', but '" ST_sv_fmt "' is shadowed here",
+                      ST_sv_args(e->name), ST_sv_args(base_sym->name),
+                      ST_sv_args(base_sym->name));
+        return;
+    }
+    ST_expr_t *base = ST_expr_new(se->arena, ST_EX_IDENT, e->line, e->col);
+    base->name = base_sym->name;
+    ST_string_t field = e->name;
+    memset(&e->field, 0, sizeof(e->field));
+    e->kind = ST_EX_FIELD;
+    e->field.base = base;
+    e->field.name = field;
+}
+
+static void ST_declare_using_fields(ST_sema_t *se, ST_ty_t *st, ST_sym_t *base, u32 line, u32 col,
+                                    u32 depth) {
+    ST_complete_ty(se, st);
+    ST_forrange(0, st->fields.count) {
+        ST_ty_field_t *f = &st->fields.items[i];
+        ST_sym_t *prev = ST_sym_find_in(&se->scope->table, f->name);
+        if (prev) {
+            ST_diag_error(&se->diag, line, col,
+                          "'using " ST_sv_fmt "' redeclares '" ST_sv_fmt "' in the same scope",
+                          ST_sv_args(base->name), ST_sv_args(f->name));
+            ST_diag_note(&se->diag, prev->line, prev->col, "previous declaration is here");
+            continue;
+        }
+        ST_sym_t *sym = ST_sym_new(se, ST_SYM_USING, f->name, NULL, f->ty, line, col);
+        sym->using_base = base;
+        ST_sym_insert(se, &se->scope->table, sym);
+        ST_ty_t *inner = f->ty && f->ty->kind == ST_TY_PTR ? f->ty->inner : f->ty;
+        if (f->is_using && inner && inner->kind == ST_TY_STRUCT && depth < 16)
+            ST_declare_using_fields(se, inner, base, line, col, depth + 1);
+    }
+}
+
+static void ST_check_using(ST_sema_t *se, ST_stmt_t *s) {
+    ST_string_t name = s->expr->name;
+    ST_sym_t *sym = ST_sym_find(se, name);
+    if (sym && sym->kind == ST_SYM_USING) {
+        ST_rewrite_using_ident(se, s->expr, sym);
+        ST_diag_error(&se->diag, s->line, s->col,
+                      "'using' needs a variable; bind '" ST_sv_fmt "' to one first",
+                      ST_sv_args(name));
+        return;
+    }
+    if (!sym || (sym->kind != ST_SYM_VAR && sym->kind != ST_SYM_GLOBAL &&
+                 sym->kind != ST_SYM_EXTERN_VAR)) {
+        ST_diag_error(&se->diag, s->line, s->col,
+                      "'using' needs a variable, and '" ST_sv_fmt "' is not one",
+                      ST_sv_args(name));
+        return;
+    }
+    ST_ty_t *t = sym->t && sym->t->kind == ST_TY_PTR ? sym->t->inner : sym->t;
+    if (!t || t->kind != ST_TY_STRUCT) {
+        ST_diag_error(&se->diag, s->line, s->col,
+                      "'using' needs a struct or a pointer to one, got '%s'",
+                      sym->t ? ST_tstr(se, sym->t) : "an unknown type");
+        return;
+    }
+    ST_declare_using_fields(se, t, sym, s->line, s->col, 0);
+}
+
+static ST_ty_t *ST_using_field_path(ST_sema_t *se, ST_ty_t *st, ST_string_t name, ST_expr_t *e,
+                                    u32 depth, u32 *matches) {
+    ST_ty_t *found = NULL;
+    ST_forrange(0, st->fields.count) {
+        ST_ty_field_t *f = &st->fields.items[i];
+        if (!f->is_using || depth >= 16)
+            continue;
+        ST_ty_t *inner = f->ty && f->ty->kind == ST_TY_PTR ? f->ty->inner : f->ty;
+        if (!inner || inner->kind != ST_TY_STRUCT)
+            continue;
+        ST_complete_ty(se, inner);
+        ST_expr_t *base = ST_expr_new(se->arena, ST_EX_FIELD, e->line, e->col);
+        base->field.base = e->field.base;
+        base->field.name = f->name;
+        base->ty = f->ty;
+        ST_expr_t probe = *e;
+        probe.field.base = base;
+        ST_ty_t *ft = NULL;
+        ST_ty_field_t *direct = ST_struct_find_field(inner, name);
+        if (direct) {
+            ft = direct->ty;
+            (*matches)++;
+        } else {
+            ft = ST_using_field_path(se, inner, name, &probe, depth + 1, matches);
+        }
+        if (ft && !found) {
+            found = ft;
+            e->field.base = probe.field.base;
+        }
+    }
+    return found;
+}
+
 static ST_ty_t *ST_type_ident(ST_sema_t *se, ST_expr_t *e) {
     if (e->is_generic_param && se->generic_bindings)
         return ST_ident_as_type_value(se, e);
@@ -2750,12 +2854,17 @@ static ST_ty_t *ST_type_ident(ST_sema_t *se, ST_expr_t *e) {
                          ST_sv_args(e->name));
         return NULL;
     }
+    if (sym->kind == ST_SYM_USING) {
+        ST_rewrite_using_ident(se, e, sym);
+        return e->kind == ST_EX_FIELD ? ST_type_expr(se, e) : NULL;
+    }
     if (sym->kind == ST_SYM_FN && sym->decl && !ST_string_eq(e->name, sym->decl->name))
         e->name = sym->decl->name;
     switch (sym->kind) {
         case ST_SYM_VAR:
         case ST_SYM_EXTERN_VAR:
         case ST_SYM_GLOBAL:
+        case ST_SYM_USING:
         case ST_SYM_FN:
         return sym->t;
         case ST_SYM_CONST:
@@ -2823,6 +2932,7 @@ static b8 ST_expr_is_addressable(ST_sema_t *se, ST_expr_t *e) {
                 case ST_SYM_GLOBAL:
                 case ST_SYM_FN:
                 case ST_SYM_CONST:
+                case ST_SYM_USING:
                 return 1;
                 case ST_SYM_TYPE:
                 case ST_SYM_MODULE:
@@ -4394,6 +4504,12 @@ static b8 ST_try_sibling_call(ST_sema_t *se, ST_expr_t *e) {
 }
 
 static ST_tys_t *ST_type_call(ST_sema_t *se, ST_expr_t *e) {
+    ST_expr_t *using_callee = e->call.callee;
+    if (using_callee && using_callee->kind == ST_EX_IDENT) {
+        ST_sym_t *us = ST_sym_find(se, using_callee->name);
+        if (us && us->kind == ST_SYM_USING)
+            ST_type_expr(se, using_callee);
+    }
     ST_try_sibling_call(se, e);
     {
         // 'x.f(args)' on a value with no member 'f': a free function 'f(x, args)'. A bare name
@@ -5108,6 +5224,19 @@ static ST_ty_t *ST_type_field(ST_sema_t *se, ST_expr_t *e) {
         ST_complete_ty(se, t);
         ST_forrange(0, t->fields.count) if (ST_string_eq(t->fields.items[i].name, e->field.name))
             return t->fields.items[i].ty;
+        {
+            u32 matches = 0;
+            ST_ty_t *promoted =
+                ST_using_field_path(se, t, e->field.name, e, 0, &matches);
+            if (matches > 1) {
+                ST_diag_error(&se->diag, e->line, e->col,
+                              "'" ST_sv_fmt "' is ambiguous: more than one 'using' field has it",
+                              ST_sv_args(e->field.name));
+                return NULL;
+            }
+            if (promoted)
+                return promoted;
+        }
         if (t->is_standin && t->standin_row) {
             ST_diag_error(&se->diag, e->line, e->col,
                           "field '" ST_sv_fmt "' is not declared in the row of '$" ST_sv_fmt
@@ -7227,6 +7356,7 @@ static void ST_ast_substitute_stmt(ST_sema_t *se, ST_stmt_t *s, ST_string_t targ
     if (!s)
         return;
     switch (s->kind) {
+        case ST_ST_USING:
         case ST_ST_EXPR:
         ST_ast_substitute_expr(se, s->expr, target, replacement);
         return;
@@ -8059,6 +8189,9 @@ static void ST_check_stmt(ST_sema_t *se, ST_stmt_t *s) {
     if (!s)
         return;
     switch (s->kind) {
+        case ST_ST_USING:
+        ST_check_using(se, s);
+        break;
         case ST_ST_EXPR:
         if (s->expr && s->expr->kind == ST_EX_CALL)
             ST_type_call(se, s->expr);
@@ -8428,6 +8561,7 @@ static void ST_collect_labels(ST_sema_t *se, ST_ht_t *labels, ST_stmts_t *body) 
                 break;
             }
             case ST_ST_COMPTIME_BLOCK:
+            case ST_ST_USING:
             case ST_ST_EXPR:
             case ST_ST_PACK_EXPAND:
             case ST_ST_DECL:
@@ -9379,6 +9513,7 @@ static void ST_default_stmt(ST_sema_t *se, ST_stmt_t *s) {
     if (!s)
         return;
     switch (s->kind) {
+        case ST_ST_USING:
         case ST_ST_EXPR:
         ST_default_expr(se, s->expr);
         break;

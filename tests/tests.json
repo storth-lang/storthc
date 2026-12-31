@@ -390,5 +390,26 @@
         "expected_status": 0,
         "state": "Enabled",
         "comment": ""
+    },
+    {
+        "case": "56-using-alias",
+        "expected_stdout": "0 0 255 255\n1 2 3 4\n9 9 3\n6 42 6\n5 30\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "57-pool-realloc",
+        "expected_stdout": "20000 cloned\n20000\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
+    },
+    {
+        "case": "58-import-alias",
+        "expected_stdout": "Member_Info { name: \"x\", info: type Color, offset: 0, value: 0 }\nA\n",
+        "expected_status": 0,
+        "state": "Enabled",
+        "comment": ""
     }
 ]

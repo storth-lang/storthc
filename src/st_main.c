@@ -21,6 +21,7 @@
 
 #include "backend/st_address_sanitizer.h"
 #include "backend/st_dwarf.h"
+#include "backend/st_chasm.h"
 #include "backend/st_nasm.h"
 #include "backend/st_wasm.h"
 #include "frontend/st_lexer.h"
@@ -223,7 +224,11 @@ static b8 st_probe_host(char *why, size_t cap) {
 #else
     const char *linker = "ld";
 #endif
+#ifdef _WIN32
     b8 has_nasm = st_tool_in_path("nasm");
+#else
+    b8 has_nasm = 1;
+#endif
     b8 has_ld = st_tool_in_path(linker);
     if (has_nasm && has_ld)
         return 1;
@@ -623,7 +628,7 @@ static ST_strings_t st_convert_strings(ST_arena_t *arena, strings_t *in) {
     return out;
 }
 
-static bool g_no_opt = false, g_opt_stats = false;
+static bool g_no_opt = false, g_opt_stats = false, g_use_nasm = false;
 // --noentry: the program is a library; no 'main' is required, wrapped or emitted
 static bool g_no_entry = false;
 
@@ -803,6 +808,40 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         goto done;
     }
 
+    const char *obj_path = NULL;
+#ifdef _WIN32
+    b8 use_chasm = 0;
+#else
+    b8 use_chasm = !g_use_nasm;
+#endif
+
+    if (use_chasm && stage != ST_STAGE_ASM) {
+        const char *obj = stage == ST_STAGE_OBJ ? (output ? output : "test.o")
+                                                 : st_temp_unique(arena, "storthc_build", ".o");
+        if (stage != ST_STAGE_OBJ)
+            tmp_obj = obj;
+        FILE *of = fopen(obj, "wb");
+        if (!of) {
+            st_error("could not open '%s' for writing", obj);
+            goto done;
+        }
+        b8 obj_ok = ST_chasm_generate(of, &mod, src, file, !g_no_entry, want_debug);
+        if (fclose(of) != 0)
+            obj_ok = 0;
+        ST_TIME_MARK(&t_assemble);
+        if (!obj_ok) {
+            remove(obj);
+            st_error("code generation failed for '%s' (rerun with --nasm to compare)", path);
+            goto done;
+        }
+        if (stage == ST_STAGE_OBJ) {
+            ok = 1;
+            goto done;
+        }
+        obj_path = obj;
+        goto link;
+    }
+
     const char *asm_path = stage == ST_STAGE_ASM ? (output ? output : "test.asm")
                                                   :
 #ifdef _WIN32
@@ -826,7 +865,8 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         ST_TIME_MARK(&t_backend_write);
     }
 #endif
-    fclose(f);
+    if (fclose(f) != 0)
+        asm_ok = 0;
     if (!asm_ok) {
         st_error("code generation failed (asm target was '%s')", asm_path);
         goto done;
@@ -836,12 +876,12 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         goto done;
     }
 
-    const char *obj_path = stage == ST_STAGE_OBJ ? (output ? output : "test.o")
-                                                  :
+    obj_path = stage == ST_STAGE_OBJ ? (output ? output : "test.o")
+                                     :
 #ifdef _WIN32
-                           st_temp_path(arena, st_default_out_name(arena, path, ".o"));
+                                     st_temp_path(arena, st_default_out_name(arena, path, ".o"));
 #else
-                           st_temp_unique(arena, "storthc_build", ".o");
+                                     st_temp_unique(arena, "storthc_build", ".o");
 #endif
     if (stage != ST_STAGE_OBJ)
         tmp_obj = obj_path;
@@ -855,6 +895,7 @@ static b8 st_compile(ST_arena_t *arena, const char *path, st_stage_t stage, cons
         goto done;
     }
 
+link:;
     const char *exe_path = output ? output : st_default_out_name(arena, path, ST_EXE_SUFFIX);
     if (!st_append_link(arena, &procs, exe_path, obj_path, ldflags))
         goto done;
@@ -973,6 +1014,7 @@ int main(int argc, char **argv) {
     const char *static_desc = "Link a fully static executable (default: dynamic)";
     const char *linker_desc =
         "Extra linker inputs and flags as ONE string, split on spaces: --linker=\"foo.o -lraylib\"";
+    const char *nasm_desc = "Assemble with an external NASM instead of the built-in chasm assembler";
     const char *quiet_desc = "Suppress the timing summary (useful for snapshot-testing output)";
     const char *import_dir_desc =
         "Add a directory to search for '#import' modules. Relative paths are resolved against "
@@ -992,6 +1034,7 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(build, "quiet", quiet_desc, &quiet);
     cli_create_flag_bool(build, "static", static_desc, &g_static_link);
     cli_create_flag_bool(build, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(build, "nasm", nasm_desc, &g_use_nasm);
     cli_create_flag_bool(build, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(build, "import_dir", import_dir_desc, &import_dirs);
     char *linker_build = NULL;
@@ -1007,6 +1050,7 @@ int main(int argc, char **argv) {
     cli_create_flag_bool(run, "quiet", quiet_desc, &quiet);
     cli_create_flag_bool(run, "static", static_desc, &g_static_link);
     cli_create_flag_bool(run, "noopt", noopt_desc, &g_no_opt);
+    cli_create_flag_bool(run, "nasm", nasm_desc, &g_use_nasm);
     cli_create_flag_bool(run, "optstats", optstats_desc, &g_opt_stats);
     cli_create_flag_strings(run, "import_dir", import_dir_desc, &import_dirs);
     char *linker_run = NULL;

@@ -272,6 +272,7 @@ static void ST_lower_scan_stmt(ST_lower_ctx_t *c, ST_stmt_t *s) {
         case ST_ST_DEFER:
             ST_lower_scan_stmt(c, s->defer_stmt);
             break;
+        case ST_ST_USING:
         case ST_ST_EXPR:
             ST_lower_scan_expr(c, s->expr);
             break;
@@ -3164,6 +3165,7 @@ static b8 ST_stmt_unsafe_for_promote(ST_stmt_t *s, ST_string_t name) {
     if (!s)
         return 0;
     switch (s->kind) {
+        case ST_ST_USING:
         case ST_ST_EXPR:
             return ST_expr_unsafe_for_promote(s->expr, name);
         case ST_ST_DECL:
@@ -3333,6 +3335,8 @@ static void ST_lower_stmt_impl(ST_lower_ctx_t *c, ST_stmt_t *s) {
     if (s->kind != ST_ST_LABEL && ST_ir_block_is_terminated(c->cur))
         return;
     switch (s->kind) {
+        case ST_ST_USING:
+            break;
         case ST_ST_EXPR:
             ST_lower_expr(c, s->expr);
             if (ST_lower_expr_is_noreturn_call(c, s->expr)) {

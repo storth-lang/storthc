@@ -18,6 +18,7 @@ typedef enum {
     ST_SYM_EXTERN_VAR,
     ST_SYM_GLOBAL,
     ST_SYM_MODULE,
+    ST_SYM_USING,
 } ST_sym_kind_t;
 
 typedef struct {
@@ -33,6 +34,7 @@ typedef struct {
     u32 lit_len;     // ...and that literal's element count, usable by '...xs' spreads
     ST_tyexprs_t *generic_constraints;
     ST_expr_t *const_init; // local '::' constant's initializer, for const eval
+    void *using_base;
 } ST_sym_t;
 
 typedef struct {

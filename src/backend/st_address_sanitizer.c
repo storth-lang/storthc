@@ -169,6 +169,7 @@ static void ST_asan_walk_stmt(ST_arena_t *arena, ST_stmt_t *s, ST_string_t file)
         case ST_ST_COMPTIME_BLOCK:
         case ST_ST_PACK_EXPAND:
         case ST_ST_COUNT:
+        case ST_ST_USING:
             break;
     }
 }

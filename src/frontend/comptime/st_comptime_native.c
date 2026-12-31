@@ -6,6 +6,7 @@
 
 #include "../../backend/st_address_sanitizer.h"
 #include "../../backend/st_dwarf.h"
+#include "../../backend/st_chasm.h"
 #include "../../backend/st_nasm.h"
 #include "../../middle/st_lower.h"
 #include "../../utils/st_process.h"
@@ -109,11 +110,15 @@ static b8 st_ct_generate_asm(ST_ct_prog_ctx_t *pctx, ST_ir_module_t *ir, char **
     return ok;
 }
 
-static void st_ct_append_assemble(ST_procs_t *procs, const char *s_path, const char *o_path) {
+static b8 st_ct_assemble(ST_arena_t *arena, const char *s_path, const char *o_path) {
 #ifdef _WIN32
-    ST_append_process(procs, "nasm", "-f", "win64", "-O1", s_path, "-o", o_path);
+    ST_procs_t procs;
+    ST_procs_init(arena, &procs);
+    ST_append_process(&procs, "nasm", "-f", "win64", "-O1", s_path, "-o", o_path);
+    return ST_run_processes(&procs);
 #else
-    ST_append_process(procs, "nasm", "-f", "elf64", "-O1", s_path, "-o", o_path);
+    ST_unused(arena);
+    return ST_chasm_assemble(s_path, o_path);
 #endif
 }
 
@@ -172,14 +177,13 @@ b8 ST_ct_ensure_native_module(ST_ct_prog_ctx_t *pctx, char *err_msg, u32 err_msg
         fwrite(buf, 1, len, f);
         fclose(f);
 
-        ST_procs_t procs;
-        ST_procs_init(pctx->arena, &procs);
-
-        st_ct_append_assemble(&procs, s_path, o_path);
-        if (!ST_run_processes(&procs)) {
-            snprintf(err_msg, err_msg_cap, "comptime: nasm failed assembling this module");
+        if (!st_ct_assemble(pctx->arena, s_path, o_path)) {
+            snprintf(err_msg, err_msg_cap, "comptime: failed assembling this module");
             return 0;
         }
+
+        ST_procs_t procs;
+        ST_procs_init(pctx->arena, &procs);
 
         st_ct_append_link(pctx->arena, &procs, pctx->native_so_path, o_path);
         if (!ST_run_processes(&procs)) {

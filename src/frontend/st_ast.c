@@ -411,6 +411,7 @@ void ST_dump_stmt(FILE *out, ST_stmt_t *s, u32 depth) {
         return;
     }
     switch (s->kind) {
+        case ST_ST_USING:
         case ST_ST_EXPR:
         fprintf(out, "expr_stmt\n");
         ST_dump_expr(out, s->expr, depth + 1);

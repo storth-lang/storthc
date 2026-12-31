@@ -69,7 +69,7 @@
 (defconst storth-keywords
   '("fn" "return" "if" "else" "while" "for"
     "defer" "break" "continue" "static" "union" "impl"
-    "struct" "enum" "pub" "extern" "using" "trait"
+    "struct" "enum" "pub" "extern" "using" "trait" "alias"
     "enum_flag" "type_info" "noreturn" "cast"
     "sizeof" "align_of" "type_of" "kind" "cstr" "fields" "str_from_raw"
     "case" "goto" "label" "default" "where" "self" "xx" "not"

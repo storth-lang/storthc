@@ -1,3 +1,17 @@
+2026-12-30
+- Added `alias name = #import "Module";`, the same as `#import "Module" as name;`.
+2026-12-30
+- Fixed `reallocate` and `clone` in the Flat_Pool and Temp_Allocator allocators: old contents are now kept.
+- String_Builder now doubles its capacity instead of growing about 80 times per step.
+- Faster symbol and mnemonic lookup in the chasm assembler.
+2026-12-30
+- Added `using x;`, `using` parameters and `using` struct fields.
+- Added `alias Name = <type>;`, including function types. `using Name = <type>;` now accepts the `=` too.
+2026-12-29
+- Linux builds now assemble with the built-in chasm assembler (`src/backend/st_chasm.c`), which writes ELF64 objects.
+  NASM is no longer needed. Pass `--nasm` to `build` or `run` to use it anyway. Windows still uses NASM.
+- Fixed encoding bugs in `vendor/asm_x64.c`: rbp/r13 bases, r12 and unbased index registers, segment prefixes,
+  spl/bpl/sil/dil, missing 16 bit operand size prefixes, and missing ModRM bytes (64 bit bsf/bsr/bt/shld/shrd).
 2026-12-25
 - `&` on a variable, field or element of function type now has type `**fn`, not `*fn`. It was accepted as `*fn` and
   crashed when called, because it points at the slot holding the function and not at code. `&named_fn` is still `*fn`.

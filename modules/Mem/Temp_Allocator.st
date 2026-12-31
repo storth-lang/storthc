@@ -83,25 +83,46 @@ impl Temp_Allocator {
         return null;
     }
 
+    fn push_block(self: *Self, size: u64) -> *void {
+        p := self.push(size + 16);
+        if p == null { return null; }
+        *(cast(*u64)p) = size;
+        return cast(*void)(cast(u64)p + 16);
+    }
+
+    fn resize_block(self: *Self, ptr: *void, size: u64) -> *void {
+        if ptr == null { return self.push_block(size); }
+        old := *(cast(*u64)(cast(u64)ptr - 16));
+        if size <= old { return ptr; }
+        fresh := self.push_block(size);
+        if fresh == null { return null; }
+        Libc.memcpy(fresh, ptr, old);
+        return fresh;
+    }
+
     fn as_allocator(self: *Self) -> Allocator {
         a := Allocator(Temp_Allocator) {
             self = self;
             fn allocate(self: *Self, size : u32) -> Option(*void) {
-                p := self.push(cast(u64)size);
+                p := self.push_block(cast(u64)size);
                 if p == null { return .None; }
                 return .Some(p);
             }
             fn reallocate(self: *Self, ptr: *void, size : u32) -> Option(*void) {
-                p := self.push(cast(u64)size * sizeof(ptr));
+                p := self.resize_block(ptr, cast(u64)size);
                 if p == null { return .None; }
-                return .Some(cast(type_of(ptr))p);
+                return .Some(p);
             }
             fn copy(self: *Self, ptr: *void, ptr2 : *void, size : u32) -> void {
                 Libc.memcpy(ptr, ptr2, cast(u64)size);
             }
             fn deallocate(self: *Self, ptr: *void) -> void { }
             fn clone(self: *Self, ptr: *char, size : u32) -> []char {
-                todo("");
+                buffer := cast(*char)self.push_block(cast(u64)size + 1);
+                assert(buffer != null, "Allocator ran out of memory while cloning");
+                Libc.memcpy(cast(*void)buffer, cast(*void)ptr, cast(u64)size);
+                buffer[size] = cast(char)0;
+                return buffer[..size];
             }
         };
         return a;
