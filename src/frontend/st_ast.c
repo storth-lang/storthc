@@ -87,7 +87,7 @@ void ST_propagate_struct_generics(ST_arena_t *arena, ST_decls_t *decls) {
         changed = 0;
         ST_forrange(0, decls->count) {
             ST_decl_t *d = decls->items[i];
-            if (!d || d->kind != ST_DE_STRUCT)
+            if (!d || d->kind != ST_DE_STRUCT || d->struct_.value_params.count)
                 continue;
             ST_strings_t order = {0};
             b8 bare = 0;
@@ -190,6 +190,10 @@ void ST_dump_tyexpr(FILE *out, ST_tyexpr_t *te) {
                 ST_dump_tyexpr(out, te->fn_rets.items[i]);
             }
         }
+        break;
+        
+        case ST_TE_VALUE:
+        fputs("<value>", out);
         break;
         
         case ST_TE_NAME:

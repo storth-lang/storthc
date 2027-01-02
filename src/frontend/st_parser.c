@@ -243,6 +243,29 @@ static b8 ST_parse_fn_sig(ST_parser_t *p, ST_fn_sig_t *sig, b8 is_extern);
 static void ST_collect_generic_te(ST_parser_t *p, ST_tyexpr_t *te, ST_strings_t *out);
 static void ST_witness_rewrite_self(ST_arena_t *a, ST_tyexpr_t *te, ST_tyexpr_t *self_te);
 
+static ST_tyexpr_t *ST_parse_type(ST_parser_t *p);
+
+// An argument in 'Name(a, b)' is a type unless it can only be an expression. A lone name stays a
+// ST_TE_NAME; semantic analysis reads it as a value if the parameter it fills is a value parameter.
+static ST_tyexpr_t *ST_parse_type_arg(ST_parser_t *p) {
+    ST_token_t *t = ST_peek(p);
+    if (!t || ST_tok_is_symbol(t, "$") || ST_tok_is_symbol(t, "*") || ST_tok_is_symbol(t, "[") ||
+        ST_tok_is_kw(t, ST_kfn) || ST_tok_is_kw(t, ST_ktype_of))
+        return ST_parse_type(p);
+    if (t->kind == ST_TTYPE || ST_tok_is_ident(t)) {
+        u32 n = p->pos + 1;
+        if (ST_tok_at(p, n) && ST_tok_is_symbol(ST_tok_at(p, n), "."))
+            n += 2;
+        ST_token_t *nx = ST_tok_at(p, n);
+        if (!nx || ST_tok_is_symbol(nx, ",") || ST_tok_is_symbol(nx, ")") ||
+            ST_tok_is_symbol(nx, "("))
+            return ST_parse_type(p);
+    }
+    ST_tyexpr_t *te = ST_tyexpr_new(p->arena, ST_TE_VALUE, t->line, t->col);
+    te->count_expr = ST_parse_expr(p);
+    return te->count_expr ? te : NULL;
+}
+
 static ST_tyexpr_t *ST_parse_type(ST_parser_t *p) {
     ST_token_t *t = ST_peek(p);
     if (!t) {
@@ -375,7 +398,7 @@ static ST_tyexpr_t *ST_parse_type(ST_parser_t *p) {
                     p->pos++;
                     continue;
                 }
-                ST_tyexpr_t *harg = ST_parse_type(p);
+                ST_tyexpr_t *harg = ST_parse_type_arg(p);
                 if (!harg)
                     return NULL;
                 ST_da_append_arena(p->arena, &te->generic_args, harg);
@@ -426,7 +449,7 @@ static ST_tyexpr_t *ST_parse_type(ST_parser_t *p) {
                         p->pos++;
                         continue;
                     }
-                    ST_tyexpr_t *arg = ST_parse_type(p);
+                    ST_tyexpr_t *arg = ST_parse_type_arg(p);
                     if (!arg)
                         return NULL;
                     ST_da_append_arena(p->arena, &te->generic_args, arg);
@@ -455,7 +478,7 @@ static ST_tyexpr_t *ST_parse_type(ST_parser_t *p) {
                     p->pos++;
                     continue;
                 }
-                ST_tyexpr_t *arg = ST_parse_type(p);
+                ST_tyexpr_t *arg = ST_parse_type_arg(p);
                 if (!arg)
                     return NULL;
                 ST_da_append_arena(p->arena, &te->generic_args, arg);
@@ -831,18 +854,21 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
             u32 save_pos = p->pos, save_err = p->n_errors;
             p->pos++;
             ST_tyexprs_t gargs = {0};
-            b8 ok = 1;
+            b8 ok = 1, has_value = 0;
+            u32 save_lambdas = p->nested_fns.count;
             p->suppress_errors++;
             while (ok && !ST_at_symbol(p, ")") && p->pos < p->n_tokens) {
                 if (ST_at_symbol(p, ",")) {
                     p->pos++;
                     continue;
                 }
-                ST_tyexpr_t *arg = ST_try_type(p);
-                if (!arg) {
+                ST_tyexpr_t *arg = ST_parse_type_arg(p);
+                if (!arg || p->n_errors != save_err ||
+                    (!ST_at_symbol(p, ",") && !ST_at_symbol(p, ")"))) {
                     ok = 0;
                     break;
                 }
+                has_value |= arg->kind == ST_TE_VALUE;
                 ST_da_append_arena(p->arena, &gargs, arg);
             }
             p->suppress_errors--;
@@ -855,6 +881,12 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
                 p->suppress_errors--;
                 if (lit)
                     return lit;
+                if (has_value) { // a trait impl only takes types
+                    p->pos = save_pos;
+                    p->n_errors = save_err;
+                    p->nested_fns.count = save_lambdas;
+                    goto not_generic_lit;
+                }
                 p->pos = save_pos2;
                 p->n_errors = save_err2;
                 p->nested_fns.count = save_nested;
@@ -895,7 +927,9 @@ static ST_expr_t *ST_parse_primary(ST_parser_t *p) {
             }
             p->pos = save_pos;
             p->n_errors = save_err;
+            p->nested_fns.count = save_lambdas;
         }
+    not_generic_lit:;
         ST_expr_t *e = ST_expr_new(p->arena, ST_EX_IDENT, t->line, t->col);
         e->name = t->text;
         return e;
@@ -2070,7 +2104,9 @@ static void ST_register_type_param(ST_parser_t *p, ST_fn_sig_t *sig) {
         return;
     ST_param_t *pm = &sig->params.items[sig->params.count - 1];
     if (!pm->te || pm->te->kind != ST_TE_NAME || pm->te->is_generic_param ||
-        pm->te->module_alias.len || !ST_string_eq_cstr(pm->te->name, ST_NAME_TYPE_INFO))
+        pm->te->module_alias.len ||
+        !(ST_string_eq_cstr(pm->te->name, ST_NAME_TYPE_INFO) ||
+          ST_string_eq_cstr(pm->te->name, "Type")))
         return;
     pm->is_type_param = 1;
     ST_da_append_arena(p->arena, &p->type_params, pm->name);
@@ -2197,6 +2233,54 @@ static b8 ST_parse_generic_list(ST_parser_t *p, ST_strings_t *out) {
     return ST_expect_sym(p, ")");
 }
 
+// Header of a struct or union: '($T)' as before, or '(N: i64, T: Type)'.
+static b8 ST_parse_param_header(ST_parser_t *p, ST_strings_t *names, ST_tyexprs_t *value_params) {
+    if (!ST_at_symbol(p, "("))
+        return 1;
+    p->pos++;
+    while (!ST_at_symbol(p, ")") && p->pos < p->n_tokens) {
+        if (ST_at_symbol(p, ",")) {
+            p->pos++;
+            continue;
+        }
+        b8 dollar = ST_at_symbol(p, "$");
+        if (dollar)
+            p->pos++;
+        ST_token_t *nt = ST_peek(p);
+        ST_string_t name = ST_expect_ident(p, "a parameter name");
+        if (!name.len)
+            return 0;
+        ST_tyexpr_t *kind = NULL;
+        if (!dollar) {
+            if (!ST_expect_sym(p, ":"))
+                return 0;
+            kind = ST_parse_type(p);
+            if (!kind)
+                return 0;
+            if (kind->kind == ST_TE_NAME && !kind->module_alias.len &&
+                (ST_string_eq_cstr(kind->name, "Type") ||
+                 ST_string_eq_cstr(kind->name, ST_NAME_TYPE_INFO)))
+                kind = NULL;
+        }
+        ST_forrange(0, names->count) if (ST_string_eq(names->items[i], name)) {
+            ST_perr_tok(p, nt, "parameter '" ST_sv_fmt "' is declared twice", ST_sv_args(name));
+            return 0;
+        }
+        ST_da_append_arena(p->arena, names, name);
+        ST_da_append_arena(p->arena, value_params, kind);
+    }
+    return ST_expect_sym(p, ")");
+}
+
+// With an explicit header, a new '$X' in the body would silently add a positional parameter.
+static b8 ST_check_header_closed(ST_parser_t *p, ST_decl_t *d, ST_strings_t *names, u32 declared) {
+    if (!declared || names->count == declared)
+        return 1;
+    ST_perr(p, d->line, d->col, "'$" ST_sv_fmt "' is not in the parameter list of '" ST_sv_fmt "'",
+            ST_sv_args(names->items[declared]), ST_sv_args(d->name));
+    return 0;
+}
+
 static b8 ST_parse_struct_fields(ST_parser_t *p, ST_field_specs_t *out) {
     while (!ST_at_symbol(p, "}") && p->pos < p->n_tokens) {
         if (ST_at_symbol(p, ";")) {
@@ -2272,8 +2356,9 @@ static void ST_collect_generic_fields(ST_parser_t *p, ST_field_specs_t *fields,
 static ST_decl_t *ST_parse_struct_decl(ST_parser_t *p, ST_string_t name, u32 line, u32 col) {
     ST_decl_t *d = ST_decl_new(p->arena, ST_DE_STRUCT, line, col);
     d->name = name;
-    if (!ST_parse_generic_list(p, &d->struct_.generics))
+    if (!ST_parse_param_header(p, &d->struct_.generics, &d->struct_.value_params))
         return NULL;
+    u32 declared = d->struct_.generics.count;
     for (;;) {
         if (ST_at_symbol(p, ST_directive_names[ST_dpad])) {
             d->struct_.packing = ST_PACK_C;
@@ -2295,6 +2380,8 @@ static ST_decl_t *ST_parse_struct_decl(ST_parser_t *p, ST_string_t name, u32 lin
     if (!ST_expect_sym(p, "}"))
         return NULL;
     ST_collect_generic_fields(p, &d->struct_.fields, &d->struct_.generics);
+    if (!ST_check_header_closed(p, d, &d->struct_.generics, declared))
+        return NULL;
     return d;
 }
 
@@ -2349,8 +2436,9 @@ static ST_decl_t *ST_parse_tag_union_decl(ST_parser_t *p, u32 line, u32 col) {
     d->name = ST_expect_ident(p, what);
     if (!d->name.len)
         return NULL;
-    if (!ST_parse_generic_list(p, &d->tag_union.generics))
+    if (!ST_parse_param_header(p, &d->tag_union.generics, &d->tag_union.value_params))
         return NULL;
+    u32 declared = d->tag_union.generics.count;
     if (!ST_expect_sym(p, "{"))
         return NULL;
     while (!ST_at_symbol(p, "}") && p->pos < p->n_tokens) {
@@ -2378,6 +2466,8 @@ static ST_decl_t *ST_parse_tag_union_decl(ST_parser_t *p, u32 line, u32 col) {
         return NULL;
     ST_forrange(0, d->tag_union.variants.count)
         ST_collect_generic_te(p, d->tag_union.variants.items[i].payload, &d->tag_union.generics);
+    if (!ST_check_header_closed(p, d, &d->tag_union.generics, declared))
+        return NULL;
     return d;
 }
 
@@ -3028,7 +3118,7 @@ static ST_decl_t *ST_parse_top_decl(ST_parser_t *p) {
                 p->pos++;
                 continue;
             }
-            ST_tyexpr_t *arg = ST_parse_type(p);
+            ST_tyexpr_t *arg = ST_parse_type_arg(p);
             if (!arg)
                 return NULL;
             ST_da_append_arena(p->arena, &w.trait_args, arg);

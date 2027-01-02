@@ -306,7 +306,28 @@ static void ST_modrw_tyexpr(ST_module_rw_t *rw, ST_tyexpr_t *te) {
     ST_modrw_expr(rw, te->typeof_operand);
     ST_forrange(0, te->fn_params.count) ST_modrw_tyexpr(rw, te->fn_params.items[i]);
     ST_forrange(0, te->fn_rets.count) ST_modrw_tyexpr(rw, te->fn_rets.items[i]);
-    ST_forrange(0, te->generic_args.count) ST_modrw_tyexpr(rw, te->generic_args.items[i]);
+    ST_forrange(0, te->generic_args.count) {
+        ST_tyexpr_t *a = te->generic_args.items[i];
+        // 'Enum.Variant' parses like 'module.Type'; if it names no import, it is a value
+        if (a->kind == ST_TE_NAME && a->module_alias.len &&
+            !ST_ht_get(rw->import_aliases, ST_mod_key(a->module_alias)).tag) {
+            ST_expr_t *base = ST_arena_push_zeroed(rw->ctx->arena, sizeof(*base));
+            base->kind = ST_EX_IDENT;
+            base->name = a->module_alias;
+            base->line = a->line;
+            base->col = a->col;
+            ST_expr_t *f = ST_arena_push_zeroed(rw->ctx->arena, sizeof(*f));
+            f->kind = ST_EX_FIELD;
+            f->field.base = base;
+            f->field.name = a->name;
+            f->line = a->line;
+            f->col = a->col;
+            a->kind = ST_TE_VALUE;
+            a->count_expr = f;
+            a->module_alias = (ST_string_t){0};
+        }
+        ST_modrw_tyexpr(rw, a);
+    }
     ST_forrange(0, te->generic_constraints.count)
         ST_modrw_tyexpr(rw, te->generic_constraints.items[i]);
     ST_forrange(0, te->row_fields.count) {

@@ -145,6 +145,10 @@ ST_ty_t *ST_ty_slice(ST_ty_ctx_t *ctx, ST_ty_t *inner) {
     return t;
 }
 
+ST_ty_t *ST_ty_value(ST_ty_ctx_t *ctx, ST_ty_t *of, i64 value) {
+    return ST_ty_intern(ctx, ST_TY_VALUE, of, (u64)value, 0, 1);
+}
+
 ST_ty_t *ST_ty_fn_new(ST_ty_ctx_t *ctx) {
     return ST_ty_alloc(ctx, ST_TY_FN, 8, 8);
 }
@@ -249,6 +253,13 @@ b8 ST_ty_is_untyped(ST_ty_t *t) {
 }
 
 static void ST_ty_dump(ST_sb_t *sb, ST_ty_t *t) {
+    if (t && t->kind == ST_TY_VALUE) {
+        char b[32];
+        int n = snprintf(b, sizeof(b), "%lld", (long long)t->count);
+        for (int i = 0; i < n; i++)
+            ST_da_append(sb, b[i]);
+        return;
+    }
     if (!t) {
         ST_append_to_builder(sb, "<unknown>");
         return;
@@ -336,6 +347,8 @@ static void ST_ty_dump(ST_sb_t *sb, ST_ty_t *t) {
                 }
             }
             break;
+        case ST_TY_VALUE:
+            break;
         case ST_TY_TYPEID:
             ST_append_to_builder(sb, "type");
             break;
@@ -357,6 +370,14 @@ const char *ST_ty_cstr(ST_arena_t *a, ST_ty_t *t) {
 }
 
 static void ST_ty_mangle_sb(ST_sb_t *sb, ST_ty_t *t) {
+    if (t && t->kind == ST_TY_VALUE) {
+        ST_ty_mangle_sb(sb, t->inner);
+        char b[32];
+        int n = snprintf(b, sizeof(b), "_%llx", (unsigned long long)t->count);
+        for (int i = 0; i < n; i++)
+            ST_da_append(sb, b[i]);
+        return;
+    }
     if (!t) {
         ST_append_to_builder(sb, "unc status :(");
         return;
@@ -446,6 +467,8 @@ static void ST_ty_mangle_sb(ST_sb_t *sb, ST_ty_t *t) {
                     ST_ty_mangle_sb(sb, t->rets.items[i]);
                 }
             }
+            break;
+        case ST_TY_VALUE:
             break;
         case ST_TY_TYPEID:
             ST_append_to_builder(sb, "typeid");

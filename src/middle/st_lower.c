@@ -398,6 +398,8 @@ static ST_ty_t *ST_lower_tyexpr(ST_lower_ctx_t *c, ST_tyexpr_t *te) {
         }
         case ST_TE_TYPEOF:
             return te->typeof_operand->ty;
+        case ST_TE_VALUE: // only appears inside generic arguments, which sema resolves
+            break;
         case ST_TE_NAME: {
             ST_ty_t *prim = ST_lower_prim_by_name(&c->sema->tys, te->name);
             if (prim)

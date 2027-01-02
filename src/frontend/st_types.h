@@ -24,6 +24,7 @@ typedef enum {
     ST_TY_TAG_UNION,
     ST_TY_FN,
     ST_TY_TYPEID,
+    ST_TY_VALUE, // value argument of a parametrized type: inner = its type, count = value
     ST_TY_COUNT,
 } ST_ty_kind_t;
 
@@ -91,6 +92,7 @@ ST_ty_t *ST_ty_ptr(ST_ty_ctx_t *ctx, ST_ty_t *inner);
 ST_ty_t *ST_ty_array(ST_ty_ctx_t *ctx, ST_ty_t *inner, u64 count);
 ST_ty_t *ST_ty_dyn_array(ST_ty_ctx_t *ctx, ST_ty_t *inner);
 ST_ty_t *ST_ty_slice(ST_ty_ctx_t *ctx, ST_ty_t *inner);
+ST_ty_t *ST_ty_value(ST_ty_ctx_t *ctx, ST_ty_t *of, i64 value);
 ST_ty_t *ST_ty_fn_new(ST_ty_ctx_t *ctx);
 ST_ty_t *ST_ty_code_loc(ST_ty_ctx_t *ctx);
 ST_ty_t *ST_ty_for_decls(ST_ty_ctx_t *ctx, ST_decl_t *d);

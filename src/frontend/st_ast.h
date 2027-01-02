@@ -37,6 +37,7 @@ typedef enum {
     ST_TE_FN,
     ST_TE_TYPEOF,
     ST_TE_GENERIC_INST,
+    ST_TE_VALUE, // value argument of a parametrized type, expression in count_expr
 } ST_tyexpr_kind_t;
 
 typedef struct {
@@ -441,6 +442,7 @@ struct ST_decl_t {
             b8 is_union; // 'struct Foo #union { .. }': C union layout, all fields at offset 0
             ST_field_specs_t fields;
             ST_strings_t generics;
+            ST_tyexprs_t value_params; // parallel to generics; NULL entry = type parameter
         } struct_;
         struct {
             b8 is_flag;
@@ -450,6 +452,7 @@ struct ST_decl_t {
         struct {
             ST_variant_specs_t variants;
             ST_strings_t generics;
+            ST_tyexprs_t value_params;
         } tag_union;
         struct {
             ST_tyexpr_t *te; // optional explicit type: 'NAME : type : expr;' (NULL if 'NAME :: expr;')
